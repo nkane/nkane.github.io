@@ -86,7 +86,13 @@ both or float both.**
 
 For a project that goes quiet for months at a time, pinning both is the better option. Its failures
 happen when someone deliberately upgrades Go, which is when they're expected. Floating fails at random
-on a stranger's PR. I haven't made that change yet; it's the obvious follow-up.
+on a stranger's PR.
+
+That's what [nessy#112][pr-112] does. `go.mod` gains a `toolchain go1.27.5` line, while the `go 1.26.2`
+language minimum stays the same. `setup-go` v6 prefers the `toolchain` directive when one is present, so every
+CI job now installs exactly that Go. All eight `setup-go` steps in `ci.yml` switch to
+`go-version-file: go.mod`, the same as the release workflow. The repo's `CLAUDE.md` now has a rule that the
+`toolchain` line and the golangci-lint version are bumped together, in one PR.
 
 ## Two things a quiet repo teaches
 
@@ -96,8 +102,10 @@ Making a docs pass the first PR after any quiet stretch is cheap and catches it.
 
 **A green `main` only means nothing has run lately.** `main` showed green from July to December, but
 that was the result of the last run, not the state of the repo. When a repo has been idle, rerun CI on
-`main` before trusting that badge. A scheduled weekly run would have caught this months before a PR did.
+`main` before trusting that badge. A scheduled weekly run would have caught this months before a PR did, so #112 adds one: `ci.yml` now also
+runs every Monday on a `schedule` trigger.
 
 [nessy-repo]: https://github.com/nkane/nessy
 [pr-108]: https://github.com/nkane/nessy/pull/108
 [pr-110]: https://github.com/nkane/nessy/pull/110
+[pr-112]: https://github.com/nkane/nessy/pull/112
