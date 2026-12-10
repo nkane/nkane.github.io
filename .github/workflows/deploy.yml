@@ -17,6 +17,14 @@ permissions:
   pages: write
   id-token: write
 
+# One Pages deploy at a time. Back-to-back merges (or a merge racing the daily
+# cron) otherwise start two deploys and the second fails with "in progress
+# deployment". Queue instead: a newer pending run replaces an older pending
+# one, and a deploy already running is never cancelled partway.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
