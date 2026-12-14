@@ -44,6 +44,6 @@ The diff is 16 lines in, 33 out. A refresh that removes more than it adds is a d
 There's no test for "Section 0 is true," and I'm not going to write a linter for prose. Two cheaper habits:
 
 1. **Section 0 states the present, not a plan.** "Suggested opener" lines are plans, and plans go stale on completion. The replacement points at §8 and the epic instead of naming an issue inline, so when the epic changes there's one place to update.
-2. **Release time is refresh time.** Cutting a release already means editing Section 0 (the release bullet) and writing an ADR. Reading the rest of the section in that same pass, and deleting what's no longer true, is a few minutes. The release checklist is where that habit will live.
+2. **Release time is refresh time.** Cutting a release already means editing Section 0 (the release bullet) and writing an ADR. Reading the rest of the section in that same pass, and deleting what's no longer true, is a few minutes.
 
 The handoff doc's job is to be right on the first read. Now it is, until the next release, when I re-read it.
