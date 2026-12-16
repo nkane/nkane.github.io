@@ -153,16 +153,38 @@ include everything that identifies the finding and nothing that merely describes
 
 # The wolf I missed
 
-Writing this post, I went looking for a test of what happens **after** an asset is confirmed gone, and there isn't
-one. There's a reason. The engine emits `asset_disappeared` whenever the streak is at or above N, and nothing marks the
-asset as gone afterwards, so it stays in the known inventory. Scan three: streak 3, `asset_disappeared` again. Scan
-four: again. A dead subdomain gets reported as disappearing on every scan for as long as it stays dead.
+Writing this post, I went looking for a test of what happens **after** an asset is confirmed gone, and there wasn't
+one. That's where the bug was. The engine emitted `asset_disappeared` whenever the streak was at or above N, and
+nothing marked the asset as gone afterwards, so it stayed in the known inventory. Scan three: streak 3,
+`asset_disappeared` again. Scan four: again. A dead subdomain got reported as disappearing on every scan for as long
+as it stayed dead.
 
-A four-scan run against the engine confirms it: no event on the first miss, then `asset_disappeared` on the second,
-third and fourth. It's severity low, so it doesn't page anyone, but it's exactly the kind of repeated noise this
-engine exists to prevent. The fix is to fire only on the transition (`newStreak == N`), or to soft-delete the asset
-when the event fires; the `deleted_at` column and the `deleted_at = NULL` on re-sight are already there. Either way,
-it gets a regression test that runs past N.
+A four-scan run against the engine confirmed it: no event on the first miss, then `asset_disappeared` on the second,
+third and fourth. It was severity low, so it didn't page anyone, but it was exactly the kind of repeated noise this
+engine exists to prevent. The return was broken too: if a confirmed-gone asset came back, its streak quietly reset
+to zero and nothing was emitted. The feed said it had disappeared and never said it was back.
+
+The fix fires on the transition instead of the level:
+
+```go
+if newStreak == e.opts.DisappearAfter {
+	// emit asset_disappeared, once
+}
+```
+
+Later misses keep counting the streak but emit nothing. A re-seen asset whose streak had reached N now emits
+`asset_appeared`, so a disappearance and a return each show up once. Assets already stored with a streak past N
+just go quiet on their next miss, with no migration needed.
+
+The other option was to soft-delete the asset when the event fires; the `deleted_at` column is already there. I
+didn't, because the findings list and the dashboard filter out deleted assets, so it would also have hidden open
+findings on a subdomain that had gone away. Whether a finding on a dead asset should stay visible is a product
+question, and it shouldn't get answered as a side effect of a diff fix.
+
+The new tests run past N: five consecutive misses have to produce events `[0, 1, 0, 0, 0]` with the streak still
+counting, an asset already at streak 7 has to stay silent, and a return above N has to emit exactly one
+`asset_appeared`. The database scenario test now continues past confirmation too. The three tests that cover the bug
+fail on the old engine.
 
 # Takeaways
 
@@ -174,3 +196,5 @@ it gets a regression test that runs past N.
   the second is worse because nothing looks wrong.
 - **Test the state after the event, not just the event.** "Fires on the second miss" was tested. "Stops firing after
   that" wasn't, and that's where the bug was.
+- **Edge-trigger events, level-track state.** The streak is a level and keeps counting. The event is the edge where
+  it crosses N, and should fire exactly once.
