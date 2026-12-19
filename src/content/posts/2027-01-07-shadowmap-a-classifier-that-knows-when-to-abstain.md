@@ -123,17 +123,42 @@ calling it fixed.
 JSON can't express "a matrix." It expresses a list of lists, and every list can be a different length. Any loader for
 a matrix from JSON has to check every row, not just the first one or the count.
 
-# One subtlety I'm keeping an eye on
+# The gap between the comment and the code
 
-The code comment says the classifier is consulted when the protocol is "empty or unrecognized." What the code
-actually checks is "not in the risky table." Those aren't the same: `http` is a protocol fingerprintx recognizes
-confidently, and it isn't in the table, so an HTTP service with a banner does reach the classifier.
+The code comment said the classifier is consulted when the protocol is "empty or unrecognized." What the code
+actually checked was "not in the risky table." Those aren't the same: `http` is a protocol fingerprintx recognizes
+confidently, and it isn't in the table, so an HTTP service with a banner reached the classifier. So did `dns`, `ntp`,
+`imap` and every other benign protocol fingerprintx can name.
 
 Sometimes that's exactly right. Elasticsearch speaks HTTP, and an open Elasticsearch on 9200 that fingerprintx labels
-`http` is the textbook case this feature should catch. But it also means a confident rule answer of "http" can be
-relabeled by the classifier, which the rule "never override a confident rule" was meant to prevent, and the tests
-only cover confident *risky* matches. It needs either an explicit list of protocols the classifier may refine, or a
-test that pins down the current behavior as intended. For now it's written down here and in the backlog.
+`http` is the textbook case this feature should catch. But it also meant a confident rule answer of "https" could be
+relabeled `redis` or `rdp` by the classifier, which the rule "never override a confident rule" was meant to prevent.
+The tests only covered confident *risky* matches, so nothing noticed.
+
+The fix (PR #283) makes the exceptions explicit. There's now a table of protocols the classifier may refine,
+and which labels it may refine them into:
+
+```go
+// classifierRefinements lists protocols fingerprintx can identify confidently
+// but that may front a risky service, and the classifier labels allowed to
+// refine each one (#282). Elasticsearch's REST API is plain HTTP, so an exposed
+// Elasticsearch node is fingerprinted as http/https. Extending this table is a
+// deliberate decision: each entry lets the classifier turn a confident benign
+// rule answer into a finding.
+var classifierRefinements = map[string]map[string]bool{
+	"http":  {"elasticsearch": true},
+	"https": {"elasticsearch": true},
+}
+```
+
+If fingerprintx named no protocol, the classifier can propose any risky label, same as before. If it named `http` or
+`https`, the only label that sticks is `elasticsearch`. If it named anything else, the classifier never runs. Adding a
+new refinement is now a deliberate edit to that table, not a side effect of a protocol being missing from another
+one.
+
+Three tests pin it down: a confident `dns`/`ntp`/`imap` observation never reaches the classifier, `http` can still
+become `elasticsearch`, and `https` relabeled to `redis`, `mysql` or `rdp` is rejected. The first and last fail on the
+old code. The middle one passes on both, on purpose: it's the behavior I wanted to keep.
 
 # Takeaways
 
@@ -143,5 +168,7 @@ test that pins down the current behavior as intended. For now it's written down 
   guess.
 - **Make the model beat a dumb baseline before serving it.** And be honest when you don't have the data to show that
   yet.
+- **Write the exceptions down as data.** "Anything not in table A" is an allowlist nobody reviewed. A second table
+  that names the exceptions turns an accident into a decision.
 - **Validate everything at load time.** A loader that checks two of three dimensions turns a deploy-time error into a
   crash that happens much later, wherever the bad input happens to show up.
