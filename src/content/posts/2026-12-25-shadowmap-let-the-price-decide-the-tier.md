@@ -1,6 +1,6 @@
 ---
 title: "ShadowMap: Let the Price Decide the Tier"
-description: "A Stripe webhook that granted one hardcoded tier made the top plan unreachable. Deriving the tier from the subscription's price, never granting a tier for an unknown price, dropping an event that carries no price, and the ordering problem that's still there."
+description: "A Stripe webhook that granted one hardcoded tier made the top plan unreachable. Deriving the tier from the subscription's price, never granting a tier for an unknown price, dropping an event that carries no price, and treating the webhook as a notification so event order stops mattering."
 pubDate: 2026-12-25
 tags: ["engineering", "go", "shadowmap", "stripe", "billing"]
 ---
@@ -84,11 +84,11 @@ The tests cover the cases that matter: agent price to `monitoring_agent`, annual
 price to free, an unknown price downgrading an org that used to be paid, cancel to free, re-delivery of the same
 event being idempotent, and monitoring schedules following the tier across cancel and resubscribe.
 
-# What it still trusts
+# What it still trusted
 
 Dropping the checkout event removed one ordering race. Writing this up, I noticed it didn't remove the general one.
 
-The handler applies whatever event arrives, using the state in that event's payload, and the store does a plain
+The handler applied whatever event arrived, using the state in that event's payload, and the store did a plain
 `UPDATE org_settings SET ... tier = $4`. Last write wins. Stripe retries failed deliveries with backoff and doesn't
 promise order, so consider a customer who cancels shortly after an update:
 
@@ -97,21 +97,77 @@ promise order, so consider a customer who cancels shortly after an update:
 3. Stripe retries the update event from step 1. The handler sees active on a recognized price and sets the tier back
    to paid.
 
-The org is now on a paid tier with a canceled subscription, and nothing will correct it until the next event for
-that customer, which may never come.
+The org is then on a paid tier with a canceled subscription, and nothing corrects it until the next event for that
+customer, which may never come.
 
-Two smaller assumptions sit next to it:
+Two smaller assumptions sat next to it:
 
-- **One subscription per customer.** The handler doesn't check which subscription an event is about. A customer with
-  an old canceled subscription and a new active one can be downgraded by a late event about the old one.
-- **One item per subscription.** The price comes from `sub.Items.Data[0]`. Fine for how ShadowMap sells today, wrong
+- **One subscription per customer.** The handler didn't check which subscription an event was about. A customer with
+  an old canceled subscription and a new active one could be downgraded by a late event about the old one.
+- **One item per subscription.** The price came from `sub.Items.Data[0]`. Fine for how ShadowMap sells today, wrong
   the day anyone adds a second line item.
 
-The standard fix for all three is the same: treat the webhook as a notification, not as data. When any subscription
-event arrives, fetch the customer's subscriptions from the Stripe API right then and derive the tier from their
-current state. A stale event then triggers a fresh read and can't apply stale data. The cheaper version is to store
-the event's `created` timestamp per subscription and ignore anything older than what's already applied. Either way
-it's on the list.
+# The webhook is a notification
+
+The standard fix for all three is the same, and it's what shipped (PR #289): treat the webhook as a notification, not
+as data. The event's signature is still checked, and it still names the customer, but the handler no longer believes anything
+else in it. It asks Stripe for the customer's subscriptions right then, all of them in any status, and derives the
+tier from their current state:
+
+```go
+func Entitlement(cfg *config.Config, subs []Subscription) (string, *Subscription) {
+	tier := store.TierFree
+	var best, newest *Subscription
+	for i := range subs {
+		s := &subs[i]
+		if newest == nil || s.Created.After(newest.Created) {
+			newest = s
+		}
+		if s.Status != "active" && s.Status != "trialing" {
+			continue
+		}
+		for _, p := range s.PriceIDs {
+			t, ok := TierForPrice(cfg, p)
+			if !ok {
+				continue
+			}
+			switch {
+			case best == nil, tierRank[t] > tierRank[tier]:
+				tier, best = t, s
+			case tierRank[t] == tierRank[tier] && laterEnd(s, best):
+				best = s
+			}
+		}
+	}
+	if best != nil {
+		return tier, best
+	}
+	return store.TierFree, newest
+}
+```
+
+It's the same rule as before, applied to everything the customer has instead of one payload. Free unless a live
+subscription is on a recognized price. Every item's price counts, not just the first. If two subscriptions grant
+tiers, the higher tier wins, and between equals the one that runs longer is recorded. If nothing grants a tier, the
+org is free and the newest subscription's ID and status are recorded, so the org's record still shows that it was
+canceled rather than looking like it never paid.
+
+Replay the race with that in place. The retried update event from step 3 arrives, the handler reads the customer's
+subscriptions, Stripe says the only one is canceled, and the org stays free. A stale event can only trigger a fresh
+read, and a fresh read can't be stale. Which subscription the event was about, and whether it arrived first or last,
+stops mattering.
+
+The one new failure is Stripe itself being unreachable. Then the handler changes nothing and returns 502, and Stripe's
+own retry delivers the event again later. That's the right direction to fail: the old state stays as it was until
+there's a real answer.
+
+I considered the cheaper fix, storing each subscription's last-applied event timestamp and ignoring anything older.
+It fixes the reordering but not the other two assumptions, and it needs a new column and careful handling of events
+with equal timestamps. One API call per subscription event is nothing at ShadowMap's volume.
+
+Four new webhook tests pin it down: a stale active event after a cancel leaves the org on free, an event about an old
+canceled subscription doesn't override a live one, a recognized price on the second line item grants its tier, and a
+failed Stripe read returns 502 with the org untouched. All four fail against the old handler.
 
 # Takeaways
 
