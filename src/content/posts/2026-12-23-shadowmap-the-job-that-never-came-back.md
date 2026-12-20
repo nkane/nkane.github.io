@@ -1,6 +1,6 @@
 ---
 title: "ShadowMap: The Job That Never Came Back"
-description: "A Postgres job queue that claims work with SKIP LOCKED is easy to get right until a worker dies holding a job. A lease-based reaper, a graceful hand-back on SIGTERM, and the two things a lease without a heartbeat still gets wrong."
+description: "A Postgres job queue that claims work with SKIP LOCKED is easy to get right until a worker dies holding a job. A lease-based reaper, a graceful hand-back on SIGTERM, and the heartbeat and fencing the lease turned out to need."
 pubDate: 2026-12-23
 tags: ["engineering", "go", "postgres", "shadowmap", "distributed-systems"]
 ---
@@ -126,42 +126,90 @@ there.
 
 # What a lease without a heartbeat gets wrong
 
-Writing this post, I went back through the worker code, and the lease has two gaps I didn't think about when it
+Writing this post, I went back through the worker code, and the lease had two gaps I didn't think about when it
 shipped.
 
-**A long job gets reaped while it's still running.** The lease is measured from `locked_at`, which is set once at
-claim time and never refreshed. There's no heartbeat. So "running for more than 15 minutes" and "owned by a dead
-worker" are treated as the same thing. They aren't. An active scan against a large target that takes 20 minutes gets
-requeued at minute 15, another worker claims it, and now two workers are scanning the same target.
+**A long job got reaped while it was still running.** The lease was measured from `locked_at`, which was set once at
+claim time and never refreshed. There was no heartbeat. So "running for more than 15 minutes" and "owned by a dead
+worker" were treated as the same thing. They aren't. An active scan against a large target that takes 20 minutes
+would be requeued at minute 15, another worker would claim it, and now two workers are scanning the same target.
 
-**The original worker's result still lands.** When that first worker finishes, it writes its outcome:
+**The original worker's result still landed.** When that first worker finished, it wrote its outcome:
 
 ```go
 `UPDATE jobs SET status='succeeded', finished_at=now(), last_error=NULL WHERE id=$1`
 ```
 
-`WHERE id=$1`, and nothing else. It doesn't check that it still holds the job. So the worker that lost its lease can
-mark a job `succeeded` while the second worker is halfway through it, or call `Fail` and requeue it for a third run.
-The release has the `locked_by` check. The completion paths don't.
+`WHERE id=$1`, and nothing else. It didn't check that it still held the job. So the worker that lost its lease could
+mark a job `succeeded` while the second worker was halfway through it, or call `Fail` and requeue it for a third run.
+The release had the `locked_by` check. The completion paths didn't.
 
-There's a smaller version of the same thing at shutdown. The worker records each outcome with its run context, and
-at shutdown that context is cancelled. So a job that finishes in the last moment before exit fails to record
-`succeeded`, stays `running`, and `ReleaseWorker` puts it back in the queue to run again. It also already used an
-attempt, which the release doesn't refund, so a job that's interrupted by enough deploys in a row dead-letters
-without ever failing.
+There was a smaller version of the same thing at shutdown. The worker recorded each outcome with its run context, and
+at shutdown that context is cancelled. So a job that finished in the last moment before exit failed to record
+`succeeded`, stayed `running`, and `ReleaseWorker` put it back in the queue to run again. It had also already used an
+attempt, which the release didn't refund, so a job interrupted by enough deploys in a row would dead-letter without
+ever failing.
 
-None of these are disasters for ShadowMap today. Scans are mostly idempotent, the diff engine matches on identity so a
-duplicate scan doesn't produce duplicate assets, and no job I know of runs for 15 minutes. But "no job I know of" is
-holding a lot of weight there.
+None of these were disasters for ShadowMap. Scans are mostly idempotent, the diff engine matches on identity so a
+duplicate scan doesn't produce duplicate assets, and no job I know of runs for 15 minutes. But "no job I know of" was
+holding a lot of weight there, so I fixed all of it (PR #287).
 
-The fixes are well known:
+# Heartbeats, fencing and a refund
 
-- **A heartbeat.** The worker bumps `locked_at` every minute or so while the job runs. Then the lease means "no sign
-  of life for 15 minutes," which is what it was supposed to mean.
-- **Fenced completion.** `Succeed` and `Fail` add `AND status = 'running' AND locked_by = $worker`. A worker that
-  lost its lease writes nothing, and can tell from `RowsAffected` that it lost it.
+**A heartbeat.** While a job runs, the worker renews its lease every `lease / 3`, capped at a minute, so once a minute
+with the default 15-minute lease. The renewal is fenced on the worker that holds the job:
 
-Both are in the backlog.
+```go
+func (q *Queue) Heartbeat(ctx context.Context, j *Job) error {
+	tag, err := q.pool.Exec(ctx, `
+		UPDATE jobs SET locked_at = now()
+		WHERE id = $1 AND status = 'running' AND locked_by = $2`, j.ID, j.LockedBy)
+	if err != nil {
+		return fmt.Errorf("queue: heartbeat: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrLeaseLost
+	}
+	return nil
+}
+```
+
+Now the reaper's condition means "no sign of life for 15 minutes," which is what it was supposed to mean. The reaper
+itself didn't change at all.
+
+**Fenced completion.** `Succeed` and `Fail` take the whole job instead of an ID and add the same condition:
+
+```go
+UPDATE jobs SET status='succeeded', finished_at=now(), last_error=NULL,
+	locked_at=NULL, locked_by=NULL
+WHERE id=$1 AND status='running' AND locked_by=$2
+```
+
+A worker that lost its lease writes nothing and gets `ErrLeaseLost` back instead of silently overwriting someone
+else's run. The heartbeat goroutine is also the first place a worker usually finds out. When a renewal comes back
+`ErrLeaseLost`, it cancels the handler's context with that as the cause (`context.WithCancelCause`), so a worker that
+lost its job stops working on it instead of finishing a scan whose result will be thrown away. A transient database
+error on a heartbeat doesn't cancel anything; the next tick tries again, and the lease has room for a couple of
+misses.
+
+**Shutdown that records what finished.** Outcomes are now written on `context.WithoutCancel(ctx)` with a 5-second
+timeout, the same trick as the release: cleanup gets its own context. A job that finishes during shutdown records
+`succeeded`. A job whose handler errored *because* of the shutdown isn't marked failed; it's left for the release.
+
+**A refund on release.** `ReleaseWorker` now hands the attempt back:
+
+```sql
+UPDATE jobs SET status='queued', locked_at=NULL, locked_by=NULL, run_at=now(),
+	attempts=GREATEST(attempts - 1, 0)
+WHERE status='running' AND locked_by=$1
+```
+
+A deploy isn't the job's fault, so it shouldn't count toward dead-lettering. The reaper still leaves `attempts` alone,
+for the reason above: a job that keeps killing its worker should run out of retries.
+
+The new database tests cover each piece: a heartbeat keeps a long job out of the reaper's reach, a stale worker can't
+touch a job another worker reclaimed, a lost lease cancels the handler, a released job gets its attempt back, a job
+interrupted by shutdown is left for the release, and a job that finishes during shutdown records success.
 
 # Takeaways
 
@@ -172,4 +220,6 @@ Both are in the backlog.
 - **Don't reset retry counts on recovery.** Otherwise a job that kills its worker is retried forever.
 - **Cleanup code needs its own context.** The one you have is the one that was just cancelled.
 - **A lease without a heartbeat measures age, not liveness.** And a lease without fencing on the write side only
-  stops new claims, not stale results.
+  stops new claims, not stale results. Fence every write a worker makes on the job: renewals, success and failure.
+- **Interruptions aren't failures.** Refund the attempt when you hand a job back on shutdown, or deploys slowly
+  dead-letter healthy work.
