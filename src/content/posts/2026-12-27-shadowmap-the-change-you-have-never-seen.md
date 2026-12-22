@@ -1,6 +1,6 @@
 ---
 title: "ShadowMap: The Change You've Never Seen Before"
-description: "Continuous monitoring produces a lot of changes, and most of them are routine. Scoring each one against the org's own history with a rarity heuristic and a small autoencoder, keeping training and serving on one encoding, and the two places where the model still isn't per-org."
+description: "Continuous monitoring produces a lot of changes, and most of them are routine. Scoring each one against the org's own history with a rarity heuristic and a small autoencoder, keeping training and serving on one encoding, and the two places where the model wasn't per-org until I fixed them."
 pubDate: 2026-12-27
 tags: ["engineering", "go", "machine-learning", "shadowmap", "attack-surface"]
 ---
@@ -79,8 +79,8 @@ routine. That's the ordering I wanted, and anyone can see why each number came o
 
 # The model, and why it's small
 
-The second scorer is an autoencoder, trained per org on that org's change history. It squeezes the 16-number feature
-vector through a 6-number bottleneck and tries to rebuild it. Changes that look like the org's history rebuild well.
+The second scorer is an autoencoder, trained per org on that org's change history. It squeezes the feature vector
+(16 numbers when it shipped, 17 now; more on that below) through a 6-number bottleneck and tries to rebuild it. Changes that look like the org's history rebuild well.
 Changes that don't, rebuild badly. The reconstruction error is the anomaly signal.
 
 Training uses gomlx on its pure-Go `simplego` backend, so the gradients come from a real autodiff graph without cgo or
@@ -122,35 +122,85 @@ brand-new port is already in `assets`. It counted itself. Port rarity for a neve
 `1 / (1 + 1) = 0.5` instead of 1.0, which halved the exact signal the feature exists to surface. The fix measures
 novelty against the snapshot of known assets taken *before* the scan was saved.
 
-# Where it still isn't per-org
+# Where it wasn't per-org
 
-Writing this post, I followed the trained model from the CLI to the pipeline, and it's less per-org than the code
-comments say.
+Writing this post, I followed the trained model from the CLI to the pipeline, and it was less per-org than the code
+comments said.
 
-**One trained model scores every org.** Training is per org: `cli anomaly:train <org_id> <out>` reads that org's
-history and writes an artifact. Serving loads one artifact from `SHADOWMAP_ANOMALY_MODEL` when the process starts and
-hands it to the pipeline, and the pipeline scores every org's changes with it. The CLI's last line of output says
-"the loaded artifact serves this org." It serves every org on that node. Org B's changes get judged against what's
-normal for org A, which is the opposite of the feature's whole premise. No tenant data crosses over (the model is
-sixteen numbers in and sixteen out), but the scores are wrong for everyone except the org it was trained on. The
-heuristic doesn't have this problem, because it reads each org's profile at scoring time.
+**One trained model scored every org.** Training was per org: `cli anomaly:train <org_id> <out>` read that org's
+history and wrote an artifact. Serving loaded one artifact from `SHADOWMAP_ANOMALY_MODEL` when the process started and
+handed it to the pipeline, and the pipeline scored every org's changes with it. The CLI's last line of output said
+"the loaded artifact serves this org." It served every org on that node. Org B's changes were judged against what's
+normal for org A, which is the opposite of the feature's whole premise. No tenant data crossed over (the model is
+sixteen numbers in and sixteen out), but the scores were wrong for everyone except the org it was trained on. The
+heuristic didn't have this problem, because it reads each org's profile at scoring time.
 
-**Training and serving don't use the same profile.** The trainer featurizes historical changes against the org's
-profile as it is *today*, built from the current `assets` table. That's the same first-appearance trap the serving
+**Training and serving didn't use the same profile.** The trainer featurized historical changes against the org's
+profile as it was *today*, built from the current `assets` table. That's the same first-appearance trap the serving
 path was fixed for, just pointed at the past. A port that first appeared six months ago, and is still around, is in
-today's inventory. So the training row for its appearance gets a port rarity of 0.5 or lower, not the 1.0 it would
-have scored at the time. The model learns that appearances usually come with low rarity. At serving time a real new
-port shows up with rarity 1.0, which is now further from "normal" than it should be. `Featurize` is shared, so the
-*function* can't drift, but the *inputs* to it already have.
+today's inventory. So the training row for its appearance got a port rarity of 0.5 or lower, not the 1.0 it scored at
+the time. The model learned that appearances usually come with low rarity. At serving time a real new port showed up
+with rarity 1.0, which was further from "normal" than it should have been. `Featurize` is shared, so the *function*
+couldn't drift, but the *inputs* to it already had.
 
-A smaller one: the hour feature is the hour divided by 24, so 23:00 and 00:00 sit at opposite ends of the scale. The
-comment calls it a weak signal, and it is, but encoding it as a point on a circle (sine and cosine of the hour) would
-cost one extra number.
+A smaller one: the hour feature was the hour divided by 24, so 23:00 and 00:00 sat at opposite ends of the scale.
 
-None of this matters while the heuristic is the default, which is part of why it is. But the model can be turned on
-with one environment variable, and that variable doesn't know it's being shared. The fixes are clear: key artifacts
-by org and look up the org's model at scoring time, falling back to the heuristic when it has none, and have the
-trainer rebuild each historical change's profile as of the moment just before it.
+None of this mattered while the heuristic was the default, which is part of why it was. But the model could be turned
+on with one environment variable, and that variable didn't know it was being shared. So I fixed all three (PR #301).
+
+# A model per org, and history as it was
+
+**Each artifact says whose it is.** The artifact format now records the org it was trained for, and both saving and
+loading refuse a model without one. Serving reads a directory instead of a file, `SHADOWMAP_ANOMALY_MODEL_DIR`, and
+keys each model by the org written *inside* the artifact, not the file name. The pipeline asks for a scorer per org:
+
+```go
+type Source interface {
+	For(orgID uuid.UUID) Scorer
+	// SourceFor names the scorer For returns, for the stored score.
+	SourceFor(orgID uuid.UUID) string
+}
+```
+
+An org with its own model gets it. Every other org gets the rarity heuristic. There's no path that hands one org's
+model to another. A file that fails to load only drops its own org back to the heuristic, and two artifacts claiming
+the same org is an error, because there's no safe way to pick one. The old single-file variable is still read, but
+only so the process can log an error saying it's ignored and what replaced it. Quietly honoring it would have kept the
+bug for anyone who had it set.
+
+**The trainer replays history.** A new function, `TrainingFeatures`, rebuilds the profile each historical change was
+scored against. Port and tech counts start from the current known assets, the same source the serving path counts,
+and then walk history backwards, undoing each change before featurizing it:
+
+```go
+switch h.ChangeKind {
+case models.ChangeAppeared:
+	if firstEvent[i] {
+		uncount(h.After, ports, techs)
+	}
+case models.ChangeAttribute:
+	uncount(h.After, ports, techs)
+	CountPortTech(h.Before, ports, techs)
+}
+```
+
+Two details in there took a second look. Assets are never deleted in ShadowMap; a disappeared asset stays in the table
+with a miss streak. So undoing a disappearance changes nothing, and an `asset_appeared` only created the asset if it's
+the first event for that asset. A later one is a re-appearance of something that was in the inventory the whole time.
+
+Kind counts and the average batch size go the other way: forwards, one scan's batch at a time, so a batch never sees
+its own changes. That matches the serving path, which scores a batch before writing it.
+
+The test that pins it down is the one from the paragraph above. A port's first appearance now trains at rarity 1.0,
+and the same test shows the old path, featurizing against today's inventory, gives 0.5.
+
+**The hour is on a circle.** It's now a sine and cosine pair, so 23:00 is as close to midnight as 01:00 is. That made
+the vector 17 numbers, so the artifact format version went to 2, and v1 artifacts are rejected instead of being scored
+against the wrong layout. Anyone with a trained v1 model drops back to the heuristic until they retrain, which is the
+right failure for a model that was scoring every other org wrong anyway.
+
+The same review turned up the same problem one package over: the finding prioritizer is also trained on one org and
+served to all, and its trainer never sets the anomaly-score input that serving uses. That one is filed (#302).
 
 # Takeaways
 
@@ -162,4 +212,7 @@ trainer rebuild each historical change's profile as of the moment just before it
   the baseline.
 - **Ship the heuristic and make the model earn its place.** Without an evaluation, a model is a feature flag, not a
   feature.
-- **"Per-tenant model" has to be true where the model is loaded, not just where it's trained.**
+- **"Per-tenant model" has to be true where the model is loaded, not just where it's trained.** Put the tenant in the
+  artifact and look the model up by tenant at scoring time.
+- **Train on history as it was.** If the serving path scores against a snapshot from before the change, the trainer
+  has to rebuild that snapshot, not use today's.
