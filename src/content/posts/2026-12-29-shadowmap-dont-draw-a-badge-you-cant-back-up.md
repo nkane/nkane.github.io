@@ -26,7 +26,7 @@ No empty "Signals: none" box, no grey placeholder chips. A row with nothing to s
 # The drawer names the model
 
 The inline badge is the summary. Click a finding and the detail drawer has a Signals section that gives the number,
-which model produced it, and what that means. For a classified service it reads "Classified by Banner Classifier
+which model produced it, and what that means. For a classified service it read "Classified by Banner Classifier
 (v1), confidence 0.87 of 1.00," followed by a note that the label was applied because rule-based fingerprinting was
 uncertain.
 
