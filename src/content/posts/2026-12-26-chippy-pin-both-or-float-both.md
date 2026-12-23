@@ -132,7 +132,7 @@ run: every job's `setup-go` step had to report Go 1.27.5, not whatever was newes
 # Fin
 
 This was a pretty small PR, mostly the same two-line change repeated fourteen times, but it closed out something that
-had been bugging me since the Dependabot post. The surprise for me was `release.yml`. I went looking for the problem
+had been on my mind since the Dependabot post. The surprise for me was `release.yml`. I went looking for the problem
 in CI and found the same drift in the workflow that builds what people actually download.
 
 If there is anything to take away from this, it's that version pins come in pairs. If one tool reads another tool's
