@@ -8,6 +8,10 @@ tags: ["engineering", "go", "shadowmap", "stripe", "billing"]
 
 # A plan nobody could be on
 
+Billing code is really easy to underestimate. It looks like plumbing: you wire up a webhook, flip a
+column, and move on to the fun stuff. Then one day you realize the fanciest plan you sell is one nobody can actually
+be on.
+
 ShadowMap has three tiers: free, `monitoring` (continuous scans and a change feed, self-serve) and
 `monitoring_agent` (monitoring plus an on-prem agent, sold through a sales conversation). Stripe handles the
 payments, and a webhook tells ShadowMap when a subscription starts, changes or ends.
@@ -16,7 +20,8 @@ The first version of that webhook handled `checkout.session.completed` and the s
 events, and when a subscription went live, it set the org's tier to `monitoring`. Always. That was fine while
 `monitoring` was the only thing you could buy. Once the agent tier existed, it meant a customer could sign a contract,
 get a subscription created in the Stripe dashboard on the agent price, pay for it, and land on `monitoring`. The top
-tier was unreachable through the one code path that grants tiers.
+tier was unreachable through the one code path that grants tiers. Not exactly a great look for the plan with the
+biggest price tag.
 
 # The price is the source of truth
 
@@ -55,8 +60,8 @@ The important line is the first one. The tier starts as free and only goes up if
 subscription is live (active or trialing), and the price is one ShadowMap recognizes. Canceled, past due, unpaid, a
 price from some other product on the same Stripe account, an empty price: all free. There's no path where an
 unexpected input grants something. If I add a new price in Stripe and forget the config, customers on it get free
-and someone complains, which is the failure I want. The opposite failure, a misconfigured price silently granting
-the top tier, is the one nobody complains about.
+and someone complains, which honestly is the failure I want. The opposite failure, a misconfigured price silently
+granting the top tier, is the one nobody ever complains about, and I'd never find out.
 
 Trials map to the price's tier, so the 14-day self-serve trial still grants `monitoring` like before. And continuous
 monitoring, which used to switch on only for `monitoring`, now switches on for any paid tier, so agent customers
@@ -64,7 +69,7 @@ keep their scan schedules.
 
 # The event that couldn't say
 
-The issue asked for the handler to keep `checkout.session.completed`. I dropped it instead.
+The issue asked for the handler to keep `checkout.session.completed`. I ended up dropping it instead.
 
 The reason is in the payload. A Checkout Session event says a checkout finished, for which customer, and which
 subscription it created. It does not include the line items, so it doesn't say which price was bought. A handler
@@ -86,7 +91,8 @@ event being idempotent, and monitoring schedules following the tier across cance
 
 # What it still trusted
 
-Dropping the checkout event removed one ordering race. Writing this up, I noticed it didn't remove the general one.
+Dropping the checkout event removed one ordering race. Writing this post up, I noticed it didn't remove the general
+one, which was a bit of an "oh no" moment.
 
 The handler applied whatever event arrived, using the state in that event's payload, and the store did a plain
 `UPDATE org_settings SET ... tier = $4`. Last write wins. Stripe retries failed deliveries with backoff and doesn't
@@ -154,7 +160,7 @@ canceled rather than looking like it never paid.
 
 Replay the race with that in place. The retried update event from step 3 arrives, the handler reads the customer's
 subscriptions, Stripe says the only one is canceled, and the org stays free. A stale event can only trigger a fresh
-read, and a fresh read can't be stale. Which subscription the event was about, and whether it arrived first or last,
+read, and a fresh read can't be stale. I really like how simple that ends up being. Which subscription the event was about, and whether it arrived first or last,
 stops mattering.
 
 The one new failure is Stripe itself being unreachable. Then the handler changes nothing and returns 502, and Stripe's
@@ -169,13 +175,16 @@ Four new webhook tests pin it down: a stale active event after a cancel leaves t
 canceled subscription doesn't override a live one, a recognized price on the second line item grants its tier, and a
 failed Stripe read returns 502 with the org untouched. All four fail against the old handler.
 
-# Takeaways
+# Fin
 
-- **Derive entitlements from what was bought.** The price ID is the fact. Tier names in handler code are an opinion
-  that goes stale the day a new plan ships.
-- **Default to the lowest tier.** Start from free and only grant on positive evidence. An unknown input should cost
-  the customer access, not cost you revenue silently.
-- **Ignore events that can't answer the question.** An event without the price can only guess, and a guess that
-  arrives out of order is a downgrade.
-- **Webhooks arrive in any order.** If the handler applies payload state with last-write-wins, a retry can undo a
-  cancel. Re-read the current state, or reject events older than the one you already applied.
+What I keep coming back to with this one is that every bug lived in the gap between what an event said and what was
+actually true at Stripe. The first version trusted a hardcoded tier, the second trusted the payload, and the fix was
+to stop trusting the event at all and just go ask.
+
+If there is anything to take away from this, it's to derive entitlements from what was actually bought. The price ID
+is the fact, while a tier name in handler code is an opinion that goes stale the day a new plan ships. Start every
+customer at the lowest tier and only grant access on positive evidence, so an unknown input costs the customer
+access instead of silently costing you revenue. Ignore events that can't answer the question you're asking. And
+remember that webhooks show up in whatever order they feel like; if your handler applies payload state with
+last-write-wins, a retry can undo a cancel. Re-read the current state, or reject anything older than what you've
+already applied.
