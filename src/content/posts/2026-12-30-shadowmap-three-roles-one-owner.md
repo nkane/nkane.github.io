@@ -25,8 +25,8 @@ ADR 0001, and the RBAC decision (ADR 0016) starts by saying what it won't touch:
 > RBAC is a second check layered *inside* the tenant boundary, never a way around it.
 
 The rejected option that matters most is a **platform superuser**: a role that can see every tenant, for support or
-debugging. It's convenient, and it's a single credential that can read every customer's attack surface, in a product
-whose whole job is to find exposed things. So the owner role is the top of its own org and nothing more. If
+debugging. It's convenient; however, it's also a single credential that can read every customer's attack surface, in a product
+whose entire job is finding exposed things. I couldn't think of a worse thing to leave lying around. So the owner role is the top of its own org and nothing more. If
 cross-tenant support access is ever needed, it'll be a separate surface with its own authentication and audit trail.
 
 # A three-rung ladder
@@ -42,7 +42,7 @@ There are three roles, and each one includes everything below it:
 | Invite and remove members, change roles | | ✓ | ✓ |
 | Transfer ownership, delete the org | | | ✓ |
 
-I considered per-resource ACLs and custom roles and rejected both as far too much for where the product is. A fixed
+I considered per-resource ACLs and custom roles, and rejected both as way too much for where the product is today. A fixed
 ladder can be explained in one table, tested exhaustively, and you can't accidentally build a role that can delete
 the org but can't see findings.
 
@@ -107,7 +107,7 @@ Keeping these in the store means they hold no matter which handler calls `SetMem
 
 The invariant I cared most about is that every org has **exactly one** owner. Zero owners is an org nobody can
 delete or transfer, with a subscription nobody can cancel. Two owners means the question "who can delete this?" has
-two answers. The owner is also the billing account holder, so it maps to a real person.
+two answers, and I didn't want to be the one refereeing that argument. The owner is also the billing account holder, so it maps to a real person.
 
 It's enforced in three places:
 
@@ -137,7 +137,7 @@ accept link, so an admin can send it themselves if mail is down.
 # Deleting an org
 
 The RBAC work first shipped `DELETE /v1/org` as an owner-guarded endpoint that returned `501`. Deleting a tenant is
-irreversible, and it deserved its own PR with its own safety checks.
+irreversible, and it scared me enough that I wanted it in its own PR with its own safety checks.
 
 **Owner only**, via the same `requirePerm` guard.
 
@@ -173,12 +173,15 @@ checks every table against its own hardcoded list, separate from the one the cas
 gone from all of them, and the other org must be completely intact, including its `jobs` rows. If someone adds a
 table next month and forgets the cascade, that test fails.
 
-# Takeaways
+# Fin
 
-- **Decide what RBAC can't do before deciding what it can.** "Never crosses the tenant boundary" ruled out the
-  riskiest design up front.
-- **Make the policy pure and fail-closed.** A lookup table with deny-by-default can be tested exhaustively.
-- **Put invariants where every path hits them.** The single-owner rule lives in the database, with the store
-  translating violations into errors that mean something.
-- **External side effects go first, outside the transaction.** If a destructive operation can't be atomic across
-  systems, order it so that the failure you're left with is one you can recover from.
+Going from one user per org to real teams touched a lot more than I expected going in. The role table was the easy
+part. The interesting parts were the rules that depend on who's being changed, the ordering a unique index forces on
+an ownership transfer, and making sure that deleting an org can't leave someone paying for a subscription to nothing.
+
+If there is anything to take away from this, it's to decide what RBAC can't do before you decide what it can;
+"never crosses the tenant boundary" ruled out the riskiest design before I'd written a line of code. Keep the policy
+pure and fail-closed so it can be tested exhaustively. Put invariants where every code path hits them, like a unique
+index in the database, and let the store translate violations into errors that mean something. And when a
+destructive operation can't be atomic across systems, do the external side effects first, outside the transaction,
+so that the failure you're left with is one you can recover from.
