@@ -8,11 +8,15 @@ tags: ["engineering", "security", "go", "shadowmap", "attack-surface"]
 
 # The domains you don't own
 
+I've always found typosquatting kind of fascinating, in the same way a good magic trick is fascinating. Someone
+registers a domain that's one letter off from yours, gets a certificate for it, and waits for your users to not look
+too closely. It's low effort, and it works way more often than anyone would like to admit.
+
 Most of ShadowMap is about a customer's own attack surface: their subdomains, their open ports, their leaked
 secrets. Typosquats are the exception. `acme-login.com` isn't the customer's asset, but it's aimed at their users, and
 the first sign of a phishing campaign is often a certificate for a domain that looks almost right.
 
-Commercial brand-protection feeds do this well and charge accordingly. I wanted something that runs inside
+Commercial brand-protection feeds do this well, and they charge accordingly. I wanted something that runs inside
 ShadowMap with no external API and no per-lookup cost (#221). That splits into two problems: deciding whether a
 domain looks like the brand, and finding candidate domains to ask about.
 
@@ -30,8 +34,9 @@ var homoglyphs = strings.NewReplacer(
 )
 ```
 
-After folding, `g00gle` is `google` and `acrne` is `acme`. The `rn` → `m` entry is my favorite: in most fonts at most
-sizes, `rn` and `m` are hard to tell apart, which is exactly why it's a classic.
+After folding, `g00gle` is `google` and `acrne` is `acme`. The `rn` → `m` entry is my personal favorite. In most fonts
+at most sizes, `rn` and `m` are really hard to tell apart, which is exactly why it's a classic. Go ahead and try it
+with your own name sometime; it's a little unsettling.
 
 Then compare the folded label against the brand's label with Damerau-Levenshtein distance, the edit distance that
 counts an adjacent transposition (`amce`) as one edit instead of two. The score falls out of a few rules:
@@ -89,8 +94,9 @@ names *contain* the brand. That's right for `acme-login.com` and `acmee.com`. Bu
 | `acme-login.com` | 0.75 | yes |
 
 Homoglyph swaps, deletions and transpositions are by definition the domains that *don't* contain the brand string.
-The scorer handled them, the tests proved it handled them, and the harvester never showed them to it. In production
-it was an "embedded brand" detector with a much better scorer attached than it could use.
+The scorer handled them, the tests proved that it handled them, and the harvester never once showed them to it. So in
+production, it was really just an "embedded brand" detector with a much better scorer bolted on than it could ever
+use. Talk about building a race car and only driving it to the mailbox.
 
 **`.co.uk` customers got nothing, silently.** The registrable label came from a best-effort split:
 
@@ -114,11 +120,11 @@ and scored 0.125. A ccTLD squat of a `.com` brand, one of the most common kinds,
 
 **One squat, several findings.** Candidates were deduplicated by full certificate name, not by registrable domain. A
 phishing kit that got a certificate covering `acme-login.com`, `www.acme-login.com` and `mail.acme-login.com`
-produced three findings for one domain. Not wrong, but noisy, and a noisy finding type is one people learn to skip.
+produced three findings for one domain. It's not wrong, but it is noisy, and in my experience a noisy finding type is one people eventually learn to skip.
 
 # The fixes
 
-None of these were hard, and they're all well-trodden. They shipped together (PR #285).
+None of these were hard to fix, and they're all pretty well-trodden ground. They shipped together (PR #285).
 
 **Use the public suffix list.** `golang.org/x/net/publicsuffix` already knows that `co.uk` is a suffix, so the label
 is now the registrable domain minus its suffix:
@@ -166,14 +172,15 @@ include `acrne.com`, `acm.com` and `amce.com` and never `acme.com` itself, and t
 CT feed: only registered permutations become findings, a multi-name certificate becomes one finding, a `.co.uk` brand
 gets scanned, and a CT outage still returns the DNS hits.
 
-# Takeaways
+# Fin
 
-- **Explainable rules beat an untrained model.** A heuristic whose reasons appear in the finding is a better default
-  than a model with nothing to learn from.
-- **Certificate transparency is a free early-warning feed.** A phishing site needs a certificate before it needs
-  victims.
-- **Check that the candidate source can produce what the scorer detects.** A detector is only as good as the inputs
-  that reach it.
-- **Don't split domains on dots.** The public suffix list exists because "the second-to-last segment" is wrong for a
-  large part of the world.
-- **A source that returns nothing and no error is suspicious.** "No findings" and "didn't run" should look different.
+The thing that stuck with me from this one is how green the tests were the whole time. Every rule in the scorer was
+tested and working; however, the stream of candidates feeding it could only ever produce the easiest kind of
+squat. The detector was only as good as the inputs that actually reached it, and nobody had checked that.
+
+If there is anything to take away from this, it's to check that your candidate source can actually produce what your
+scorer detects. Explainable rules are a better default than a model with nothing to learn from, and certificate
+transparency is a fantastic free early-warning feed, since a phishing site needs a certificate before it needs
+victims. Please don't split domains on dots; the public suffix list exists because "the second-to-last segment" is
+wrong for a large chunk of the world. And if a source returns nothing and no error, be suspicious of it. "No
+findings" and "didn't run" should never look the same.
