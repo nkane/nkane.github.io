@@ -14,7 +14,7 @@ went wrong once). The same issue on the same asset is one row, however many time
 That's the right rule for tracking state, and it still leaves a noisy dashboard. Real attack surfaces repeat themselves.
 A misconfigured deploy template leaves the same exposed `/.git/config` on thirty subdomains: thirty assets, so thirty
 findings. One detector might word it "Exposed Git repository metadata" and another "Publicly readable .git directory."
-Every row is correct, and nobody wants to triage the same root cause thirty times.
+Every row is correct, and nobody on earth wants to triage the same root cause thirty times.
 
 Exact keys can't fix this, because the rows aren't exactly the same. What's needed is "these mean the same thing,"
 and that's what sentence embeddings are for.
@@ -22,8 +22,8 @@ and that's what sentence embeddings are for.
 # The constraint: no network, no API, no cgo
 
 ShadowMap has a standing rule for its ML work: no paid LLM API, and nothing leaves the process. Findings describe
-customers' weaknesses: leaked keys (redacted, but still), exposed admin panels, takeover candidates. Sending them to a
-third-party API to cluster them would be a strange choice for a security product, and a per-finding API bill doesn't
+customers' weaknesses: leaked keys (redacted, but still), exposed admin panels, takeover candidates. Sending them off to a
+third-party API to cluster them would be a pretty strange choice for a security product, and a per-finding API bill doesn't
 fit a free tier either.
 
 The other constraint is the build. ShadowMap is pure Go with `CGO_ENABLED=0`, which keeps the binaries static and the
@@ -145,11 +145,14 @@ re-upsert with changed text clears the vector; an identical one keeps it.
 The same follow-up removed two dead `case int, int64` branches from `clusterText`. pgx decodes JSON numbers as
 `float64`, so they could never match, and dead type switches tend to suggest data shapes that don't exist.
 
-# Takeaways
+# Fin
 
-- **Check the constraints before choosing the model.** "Pure Go, no cgo, no network" ruled out most of the field.
-  The spike happened before any feature code.
-- **Ship the model in the binary if you can afford the size.** One artifact, hash-checked, no distribution problem.
-- **Limit what the model's output can affect.** Clustering only changes display. A wrong grouping costs a click,
-  never a hidden exposure.
-- **Every cache needs an invalidation rule from day one.** Mine didn't, and the fix was three lines of SQL.
+I went into this expecting the model to be the hard part, and it really wasn't. The constraints did most of the
+deciding before I wrote any feature code, and the bug I'm writing about at the end was a cache, not anything to do
+with embeddings.
+
+If there is anything to take away from this, it's to check your constraints before you pick a model; "pure Go, no
+cgo, no network" ruled out most of the field, which is exactly why the spike came first. If you can afford the size,
+ship the model in the binary, since one hash-checked artifact means there's nothing to distribute. Limit what the
+model's output can affect, so a wrong grouping costs someone a click instead of hiding an exposure. And give every
+cache an invalidation rule from day one. Mine didn't have one, and the fix ended up being three lines of SQL.
