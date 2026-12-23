@@ -8,6 +8,9 @@ tags: ["engineering", "go", "machine-learning", "shadowmap", "attack-surface"]
 
 # Most changes are boring
 
+A change feed for a big org is a lot to look at. Hundreds of rows, all shaped the same, and somewhere in there is
+maybe one thing a human should actually care about.
+
 Once ShadowMap is monitoring an org continuously, every scan gets diffed against the last one, and the diff engine
 emits a change for anything that appeared, disappeared or changed. That's the feature people pay for. It's also a
 firehose. A big org with autoscaling and a CDN generates a steady churn of subdomains coming and going and
@@ -80,8 +83,8 @@ routine. That's the ordering I wanted, and anyone can see why each number came o
 # The model, and why it's small
 
 The second scorer is an autoencoder, trained per org on that org's change history. It squeezes the feature vector
-(16 numbers when it shipped, 17 now; more on that below) through a 6-number bottleneck and tries to rebuild it. Changes that look like the org's history rebuild well.
-Changes that don't, rebuild badly. The reconstruction error is the anomaly signal.
+(16 numbers when it shipped, 17 now; more on that below) through a 6-number bottleneck and tries to rebuild it.
+Changes that look like the org's history rebuild well, and changes that don't, rebuild badly. The reconstruction error is the anomaly signal.
 
 Training uses gomlx on its pure-Go `simplego` backend, so the gradients come from a real autodiff graph without cgo or
 XLA. Serving doesn't use gomlx at all. Two small matrix multiplies are written out in plain Go:
@@ -107,8 +110,8 @@ failed later, at inference.
 
 The heuristic stays the default because I can't yet show the model beats it. There's no labeled set of "changes a
 human found interesting," so there's no held-out number to compare. The test that exists checks the model separates an
-unusual change from routine churn after training. That's a sanity check, not an evaluation. Until there's an
-evaluation, the model is something you can turn on, not something that's on.
+unusual change from routine churn after training. That's a sanity check, not an evaluation. Until there's a real
+evaluation, I'd rather the model be something you can turn on than something that's on by default.
 
 # Failing open, and the first-appearance trap
 
@@ -116,9 +119,9 @@ The whole feature is behind `SHADOWMAP_ANOMALY_ENABLED`, off by default. With it
 scorer, and change processing is byte-for-byte what it was before. With it on, a failure to load the org's profile
 logs a warning and leaves the changes unscored. A score only ever adds information. It never hides a change.
 
-One bug got caught before merge, and it's a good one. The first version built the port and tech counts from the
+One bug got caught before merge, and it's honestly one of my favorites. The first version built the port and tech counts from the
 `assets` table. But by the time changes are scored, the pipeline has already saved the scan's observations, so the
-brand-new port is already in `assets`. It counted itself. Port rarity for a never-before-seen port came out as
+brand-new port is already in `assets`. It was counting itself. Port rarity for a never-before-seen port came out as
 `1 / (1 + 1) = 0.5` instead of 1.0, which halved the exact signal the feature exists to surface. The fix measures
 novelty against the snapshot of known assets taken *before* the scan was saved.
 
@@ -202,17 +205,15 @@ right failure for a model that was scoring every other org wrong anyway.
 The same review turned up the same problem one package over: the finding prioritizer is also trained on one org and
 served to all, and its trainer never sets the anomaly-score input that serving uses. That one is filed (#302).
 
-# Takeaways
+# Fin
 
-- **Measure "unusual" against the tenant's own history.** Severity says how bad something would be. Rarity says
-  whether it's new here. They're different questions.
-- **Compute features in one function and call it from both sides.** Then check that both sides pass it the same kind
-  of input, too.
-- **Watch for a change counting itself.** If you save first and score second, the thing you're scoring is already in
-  the baseline.
-- **Ship the heuristic and make the model earn its place.** Without an evaluation, a model is a feature flag, not a
-  feature.
-- **"Per-tenant model" has to be true where the model is loaded, not just where it's trained.** Put the tenant in the
-  artifact and look the model up by tenant at scoring time.
-- **Train on history as it was.** If the serving path scores against a snapshot from before the change, the trainer
-  has to rebuild that snapshot, not use today's.
+This feature taught me more about the boring parts of ML than the exciting ones. The model itself is a couple of
+small matrix multiplies. The hard parts were making sure training and serving saw the same kind of input, that a new
+port didn't count itself, and that "per-org" was true where the model got loaded, not just in the comments.
+
+If there is anything to take away from this, it's to measure "unusual" against each tenant's own history, because
+severity tells you how bad something would be and rarity tells you whether it's new here, and those are different
+questions. Compute features in one function and call it from both training and serving, then double check that
+both sides hand it the same kind of input. Watch out for a change counting itself if you save before you score.
+Ship the heuristic first and make the model earn its place. And train on history as it actually was; if serving
+scores against a snapshot from before the change, the trainer has to rebuild that snapshot instead of using today's.
