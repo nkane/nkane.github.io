@@ -8,6 +8,10 @@ tags: ["engineering", "machine-learning", "shadowmap", "frontend", "product"]
 
 # Proof on the row
 
+Security folks have been hearing "AI-powered" for a long time now, and a lot of them have learned to tune it out. So
+when it came time to put ShadowMap's ML signals in front of users, I wanted every badge to be something I could
+defend if someone skeptical asked me "how do you know?"
+
 The Intelligence panel answers "which models are running?" It doesn't answer the question a user actually has while
 triaging, which is "did a model have anything to do with *this*?" So the last part of the ML epic put the signals on
 the rows they touched (#253), with a drawer that explains each one (#254).
@@ -21,7 +25,8 @@ There are three of them on day one:
 - **Grouped**, on findings: semantic dedup put this finding in a cluster with near-duplicates.
 
 Every badge renders only when its signal is present. A finding no model touched looks exactly like it did before.
-No empty "Signals: none" box, no grey placeholder chips. A row with nothing to say says nothing.
+There's no empty "Signals: none" box and no grey placeholder chips. If a row has nothing to say, it just doesn't say
+anything.
 
 # The drawer names the model
 
@@ -42,15 +47,16 @@ post.
 # The badge that waited
 
 There was supposed to be a fourth badge: **Prioritized**, for findings the prioritizer scored above its alert
-threshold. It didn't ship with the other three, and I think leaving it out was the best call in the epic.
+threshold. It didn't ship with the other three, and looking back, I think leaving it out was the best call I made in
+the whole epic.
 
 The prioritizer runs at scan time. It looks at each new finding, scores it, and decides whether it alerts or gets
 stored quietly. Then the score is thrown away. Nothing about that decision was saved on the finding. So when the
 dashboard drew a finding, there was no field that said "the prioritizer surfaced this."
 
 There were easy ways around that. Recompute the score at read time, or show the badge for anything critical or high
-because that's roughly what the prioritizer would pick. Both would have looked right most of the time. Both would have
-been a heuristic wearing an ML badge. The PR that added the other three listed Prioritized as deferred, "marker not
+because that's roughly what the prioritizer would pick. Both would have looked right most of the time, and both would have
+been a heuristic wearing an ML badge as a costume. The PR that added the other three listed Prioritized as deferred, "marker not
 built here rather than dress a heuristic as ML," and opened an issue to store the decision first (#265).
 
 That came next (#268). The decision is now written at the moment it's made:
@@ -138,15 +144,16 @@ at or above 0.5 is worth a look.
 Semantic dedup is the one signal with no fallback. When it's on, the bundled model did the grouping, so its chip
 keeps saying so.
 
-# Takeaways
+# Fin
 
-- **Render nothing when there's nothing.** A badge that only appears when its signal exists keeps the default view
-  clean and makes the badge mean something.
-- **Don't draw a badge before the data exists.** If the decision wasn't saved, the badge can only guess, and a guess
-  with an ML label is worse than no badge.
-- **Name the source in the explanation.** A number, the model that made it and what it means is something a skeptical
-  user can check.
-- **Save where a number came from, not just the number.** Any system with a fallback has two possible sources for
-  every value, and only the write path knows which one it was.
-- **Write the persisted decision once and read it many times.** Recomputing at read time gives you today's answer to
-  yesterday's question.
+The part of this I'm proudest of is still the badge that waited. It would have been really easy to ship four badges
+instead of three and nobody would have noticed for a long time. Of course, the punchline is that the other three had
+a quieter version of the same problem, and it took writing this post for me to see it.
+
+If there is anything to take away from this, it's to render nothing when there's nothing, so a badge only shows up
+when its signal exists and actually means something when it does. Don't draw a badge before the data behind it
+exists, because a guess with an ML label is worse than no badge at all. Name the source in the explanation; a number,
+what produced it and what it means is something a skeptical user can check. Save where a number came from, not just
+the number, since any system with a fallback has two possible sources for every value and only the write path knows
+which one it was. And write a decision once and read it many times, because recomputing at read time gives you
+today's answer to yesterday's question.
