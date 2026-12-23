@@ -12,13 +12,13 @@ Short version: chippy's CI installed Go with `go-version: 'stable'`, which means
 golangci-lint was pinned to v2.12.2. Over the summer, "newest" moved from Go 1.26 to 1.27, Go 1.27 writes a newer
 export-data format than that linter can read, and lint broke on every PR, including ones that only touched docs.
 
-The fix in that post was a linter bump ([chippy#545](https://github.com/nkane/chippy/pull/545)). That fixed the
-symptom. The cause was still in `ci.yml`, and the post ended with an issue number, [#547](https://github.com/nkane/chippy/issues/547),
+The fix in that post was a linter bump ([chippy#545](https://github.com/nkane/chippy/pull/545)). To be clear, that
+only fixed the symptom. The cause was still in `ci.yml`, and the post ended with an issue number, [#547](https://github.com/nkane/chippy/issues/547),
 and the line "pin both or float both." This is that PR.
 
 # Why one pinned and one floating is the worst combination
 
-There are three consistent ways to manage the two versions, and chippy was using the inconsistent fourth.
+There are three consistent ways to manage the two versions, and of course chippy was using the inconsistent fourth.
 
 **Float both.** Install the newest Go and the newest linter every run. Breakages from a new Go mostly go away,
 because the newest linter is usually built with the newest Go. But every linter release brings new checks, and they
@@ -34,7 +34,8 @@ was built with, so every Go release that changes that format breaks lint, on wha
 with an error (`export data version 5 is greater than maximum supported version 4`) that says nothing about Go
 versions unless you already know.
 
-I went with pin both. It makes upgrades a deliberate act, and that's where I want their breakage to show up.
+I went with pin both. It turns every upgrade into something I do on purpose, and if an upgrade is going to break
+something, that's exactly where I want to find out about it.
 
 # Where the pin lives
 
@@ -71,17 +72,18 @@ lint, the Klaus Dormann interrupt test, the Wolfgang Lorenz subset, Tom Harte's 
 session, the exhaustive decimal test, the perf gate, govulncheck, the WASM build, the VHS demo smoke test and the
 ROM builder.
 
-The part I hadn't expected was outside `ci.yml`. nessy made the same change two days earlier, in [nessy#112](https://github.com/nkane/nessy/pull/112), and
+The part I didn't see coming was outside of `ci.yml` entirely. nessy made the same change two days earlier, in [nessy#112](https://github.com/nkane/nessy/pull/112), and
 its Pages and release workflows were already fine. Chippy's weren't: `pages.yml` and `release.yml` also said
 `go-version: 'stable'`. So chippy's **releases** were being built with whatever Go was newest on the day of the tag,
 not the Go that CI had tested. A release built with a different compiler from the one that passed the tests is a
-small risk, but there's no reason to take it. All 14 steps now read `go.mod`, and a release builds with exactly the
+small risk; however, there's just no good reason to take it. All 14 steps now read `go.mod`, and a release builds with exactly the
 toolchain CI verified.
 
 # A green badge should mean something
 
 The other half of the old post's lesson was that `main` showed a green badge from July to December while CI was
-actually broken. Nothing had run, so nothing had failed. A badge shows the result of the last run, whenever that was.
+actually broken. Nothing had run, so nothing had failed. It's kind of funny when you think about it; the badge was technically telling
+the truth the whole time, just about a run from months ago.
 
 Pinning Go removes the specific drift that caused this break, but not every kind. Runner images get updated. Actions
 get new major versions. Apt mirrors change (chippy has an open issue right now about the VHS smoke job failing when
@@ -102,7 +104,7 @@ on:
 
 Every Monday at noon UTC, CI runs against `main` whether or not anything changed. That costs one CI run a week, and it
 means drift shows up within a week, not months later on someone's unrelated PR. The first scheduled run has already come
-in, and it was green.
+in, and I'm happy to report it was green.
 
 # Writing the rule down
 
@@ -127,14 +129,16 @@ A change like this can't really be tested locally. I ran `go build`, `go test` a
 which all passed with 0 lint issues, but that only shows the pinned toolchain works. The real test was the PR's own CI
 run: every job's `setup-go` step had to report Go 1.27.5, not whatever was newest. They did.
 
-# Takeaways
+# Fin
 
-- **Version pins come in pairs.** If tool A reads tool B's output, pin both or float both. Pinning just one gives you
-  the downsides of both approaches.
-- **Keep the language minimum and the build toolchain separate.** `go` and `toolchain` in `go.mod` mean different
-  things; library users care about the first, CI about the second.
-- **Check release workflows too.** The bug was found in `ci.yml`, but `release.yml` had the same drift, and that's
-  the workflow that builds what users actually download.
-- **Scheduled CI turns a green badge back into a current signal.** One run a week is cheap.
+This was a pretty small PR, mostly the same two-line change repeated fourteen times, but it closed out something that
+had been bugging me since the Dependabot post. The surprise for me was `release.yml`. I went looking for the problem
+in CI and found the same drift in the workflow that builds what people actually download.
+
+If there is anything to take away from this, it's that version pins come in pairs. If one tool reads another tool's
+output, pin both or float both, because pinning just one gets you the downsides of each. Keep the language minimum and
+the build toolchain separate in `go.mod`, since library users care about the first and CI cares about the second.
+Check your release workflows too, not just CI. And a weekly scheduled run is a cheap way to turn a green badge back
+into something that means "this works today."
 
 The PR is [chippy#549](https://github.com/nkane/chippy/pull/549), and it closes issue #547.
