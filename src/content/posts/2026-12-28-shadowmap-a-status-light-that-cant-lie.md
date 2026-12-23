@@ -153,7 +153,7 @@ another would be the same mistake again.
 # Fin
 
 I built this page specifically so it couldn't lie, and then found out it was being perfectly honest about the wrong
-process. That stung a little, but it's also exactly why I like writing these posts: walking the code end to end for
+process. That was humbling, but it's also exactly why I like writing these posts: walking the code end to end for
 an article finds things that reviewing a diff never does.
 
 If there is anything to take away from this, it's to define "active" by what actually loaded, not by what's
