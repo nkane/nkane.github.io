@@ -8,16 +8,19 @@ tags: ["engineering", "go", "machine-learning", "shadowmap", "observability"]
 
 # Six models and no way to tell
 
+There's one question anyone evaluating an "AI" feature eventually asks: "Okay, but is the AI actually on?" For an
+embarrassingly long time, ShadowMap's honest answer was "let me go check the logs."
+
 By the end of the ML epic (#213), ShadowMap had six models running inside its own processes: a finding prioritizer, a
 selector that picks which nuclei templates to run, the typosquat scorer, the banner classifier, change-anomaly scoring
 and semantic dedup. Every one of them is behind a feature flag. Every one except dedup can load a trained artifact
 from disk, and falls back to a heuristic when the artifact is missing, stale or the wrong shape.
 
-That fallback is the right design. A bad file should never stop a scan. But it also means that from the outside you
+That fallback is the right design, since a bad file should never stop a scan; however, it also means that from the outside you
 can't tell what's running. The flag is on, the logs said something at startup, and the model might be the trained
 one or might be the heuristic it fell back to. The answer to "is the ML on?" was "check the logs on each box."
 
-I wanted a page that answers it (#252), and I had one rule for it: it can't be marketing. A security buyer who opens
+I wanted a page that answers it (#252), and I had one rule for it: it can't turn into marketing. A security buyer who opens
 it should see exactly what's running, including "not much," and it shouldn't say "AI" anywhere that a heuristic is
 doing the work.
 
@@ -44,8 +47,8 @@ always reports baseline. The heuristic is what's running, so baseline is the tru
 # Status comes from the constructor
 
 The easy way to build the endpoint would be a handler that reads the config and works out each status:
-`if cfg.PrioritizerEnabled && cfg.PrioritizerModelPath != ""` and so on. That's a second copy of the decision, and
-the first time someone changes the fallback logic in one place and not the other, the panel lies.
+`if cfg.PrioritizerEnabled && cfg.PrioritizerModelPath != ""` and so on. That's a second copy of the same decision, and
+the first time someone changes the fallback logic in one place and forgets the other, the panel starts lying to you.
 
 Instead, the functions that build each model report what they built (#264). Every `build*` function in the wiring
 package returns the scorer *and* its status, decided in the same branch:
@@ -75,7 +78,7 @@ the same for every org, and it shouldn't need an org context to answer.
 The web side has one more distinction that matters. "The endpoint returned no models" and "the endpoint didn't
 answer" are different situations, and an empty table makes them look the same. The fetcher wraps the result with an
 `available` flag, so a 404 or 500 renders "Intelligence status unavailable" and an empty list renders "No models
-enabled." The first means go look at the API. The second is a real answer.
+enabled." The first one means something is broken and you should go look at the API, while the second one is a real answer.
 
 # What it reported wrong
 
@@ -147,14 +150,16 @@ own model. And when the artifact records when it was trained (the anomaly format
 When the processes disagree, the panel doesn't name an artifact at all. A hash that's true for one node and false for
 another would be the same mistake again.
 
-# Takeaways
+# Fin
 
-- **Define "active" by what loaded, not what's configured.** A flag says what you asked for. Only the load result
-  says what you got.
-- **Let the constructor report status.** A handler that re-derives status from config is a second copy of the logic,
-  and it will drift from the first.
-- **Distinguish "nothing" from "no answer."** An empty list and a failed request need different screens.
-- **Report status from the process that does the work.** In a multi-process system, the process that serves the
-  dashboard is rarely the one running the thing on the dashboard.
-- **A format version isn't a model version.** If two different models can show the same number, the number doesn't
-  identify the model.
+I built this page specifically so it couldn't lie, and then found out it was being perfectly honest about the wrong
+process. That stung a little, but it's also exactly why I like writing these posts: walking the code end to end for
+an article finds things that reviewing a diff never does.
+
+If there is anything to take away from this, it's to define "active" by what actually loaded, not by what's
+configured, since a flag says what you asked for and only the load result says what you got. Let the code that builds
+each model report its status, instead of a handler re-deriving it from config and slowly drifting. Treat "nothing"
+and "no answer" as different things on screen. Report status from the processes that actually do the work, because
+the one serving the dashboard is rarely the one running the thing on the dashboard. And remember that a format
+version isn't a model version; if two different models can show the same number, that number doesn't identify
+either of them.
