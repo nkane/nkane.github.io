@@ -7,6 +7,10 @@ tags: ["engineering", "security", "go", "shadowmap", "configuration"]
 
 # A switch for local development
 
+This is one of those bugs that makes your stomach drop a little when you finally see it written down. Nothing bad
+happened, as far as I know; however, the only thing standing between ShadowMap and an open API was someone
+remembering to set one environment variable.
+
 Before ShadowMap had real sign-in, the API needed some way to know which org a request was for. The answer was a
 header. Send `X-Org-ID: <uuid>` and the API treats you as that org. It's the kind of thing every multi-tenant app has
 early on, and it's handy long after: tests, scripts and the local dashboard can all talk to the API without an OAuth
@@ -41,7 +45,7 @@ No user means dev auth, and dev auth means skip the role check. So a header requ
 It got owner-level access to it, including the owner-only routes [the last post](/posts/2026-12-30-shadowmap-three-roles-one-owner/)
 was about: managing members, changing billing, deleting the org.
 
-All of that is fine on a laptop. The problem was the default.
+All of that is totally fine on a laptop. The problem was the default.
 
 # Defaulted to on
 
@@ -58,11 +62,11 @@ able to read and change every tenant's data.
 There's a pattern in how this happens. A flag starts as a dev convenience, so its default is whatever makes dev easy.
 Then the app grows a real path next to it, and the flag's default never gets revisited, because it's always been
 that way and nothing broke. The question to ask of every flag is: if someone deploys this with an empty environment,
-what do they get? For this one, the answer was "an open API."
+what do they get? For this one, the answer was "an open API," which is about the worst answer you can get.
 
 # The parser that turned "off" into on
 
-While writing the fix I read `envBoolOr`, and it made things worse than I'd thought:
+While writing the fix I read `envBoolOr`, and holy s%!t, it made things worse than I'd thought:
 
 ```go
 func envBoolOr(key string, def bool) bool {
@@ -78,7 +82,7 @@ func envBoolOr(key string, def bool) bool {
 `strconv.ParseBool` accepts `1`, `t`, `true` and `0`, `f`, `false`, in a few casings. It doesn't accept `off`, `no`,
 or `disabled`. Any of those fails to parse, and the helper quietly returns the default.
 With the default set to `true`, an operator who wrote `SHADOWMAP_DEV_AUTH=off` got dev auth *on*. They'd done exactly
-the right thing in their own words, and the app read it as "use the default," without a log line.
+the right thing in their own words, and the app read it as "use the default" without so much as a log line.
 
 # The fix
 
@@ -114,7 +118,7 @@ it's on somewhere it shouldn't be, the first page of logs says so.
 
 The tests pin all three: off by default, `true` opts in, production with `true` is an error that names the variable,
 and production without it loads. Three of the four failed on the old code. The fourth, explicit opt-in, passed
-before and after, which is the point: the change takes nothing away from anyone who asked for dev auth on purpose.
+before and after, which is kind of the point: the change takes nothing away from anyone who asked for dev auth on purpose.
 
 # What's still open
 
@@ -139,15 +143,15 @@ on. (#319)
 Neither is exploitable as the code stands. Both are the same mistake as the original: a safe outcome that depends on
 something staying true elsewhere.
 
-# Takeaways
+# Fin
 
-- **Ask what an empty environment gets you.** Every flag's default is a deployment decision. For anything that
-  weakens security, the default should be the closed one.
-- **Enforce the rule where every process will hit it.** A check in the shared config loader covers binaries you
-  haven't written yet. A line in a runbook covers whoever reads it.
-- **Make a dangerous mode loud.** A startup warning costs one line and turns "nobody noticed for months" into "it's
-  on the first page of logs."
-- **Don't let a parser fall back silently.** If `off` means "use the default," the default had better be off. Better
-  still, reject what you can't parse.
-- **"Can't happen here" should be checked, not assumed.** A permission check that allows anything without a user is
-  only safe while nothing else creates a request without one.
+Flipping a default is a one-line change, and it's easy to feel like that's the end of it. The more interesting part
+for me was everything around that line: a parser that quietly turned "off" into on, a production check that trusts a
+single exact string, and a permission check that's only safe because of something true somewhere else in the code.
+
+If there is anything to take away from this, it's to ask what an empty environment gets you, because every flag's
+default is really a deployment decision, and for anything that weakens security the default should be the closed
+one. Enforce the rule somewhere every process will hit it, like a shared config loader, instead of in a runbook that
+only covers whoever reads it. Make a dangerous mode loud, since a startup warning costs one line. Don't let a parser
+fall back silently; reject what you can't parse. And when something "can't happen here," go check that it actually
+can't, instead of assuming it.
