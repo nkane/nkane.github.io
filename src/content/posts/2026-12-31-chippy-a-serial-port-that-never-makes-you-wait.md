@@ -7,6 +7,10 @@ tags: ["engineering", "6502", "emulator", "go", "peripherals"]
 
 # A console for the machine
 
+When I built Ben Eater's 8-bit breadboard computer, the only way it could tell me anything was a row of LEDs and a
+hex display. The 6551 is the chip that gives his 6502 kit something way better: a serial console, where the machine
+can actually send you text and read what you type. So getting it into chippy felt like a pretty big step.
+
 The [v1.13 post](/posts/2026-12-11-chippy-v1.13-abort-acia-via-and-a-clock-that-reaches-them/) gave the 6551 ACIA
 three paragraphs. The 6522 VIA got [a post of its own](/posts/2026-12-11-chippy-a-6522-via-on-a-per-instruction-clock/),
 and the ACIA deserves one too, because it's small enough to read in one sitting and every decision in it is a trade
@@ -51,8 +55,8 @@ case 1: // STATUS — reading clears the IRQ flag
 
 The trouble is that the 6502 isn't the only thing reading this address. Chippy's memory pane shows every byte in
 view, every frame. If the memory pane read DATA the way the CPU does, scrolling past `$5000` would eat whatever you'd
-just typed, and the program would never see it. A debugger that changes the program's behavior by looking at it is
-worse than no debugger.
+just typed, and the program would never see it. A debugger that changes how your program behaves just by looking at
+it is honestly worse than having no debugger at all.
 
 So the ACIA also implements `Peek`, chippy's side-effect-free debug read. It returns the same values without taking
 the byte off the queue or clearing the interrupt:
@@ -97,9 +101,9 @@ clock: it can't time how long a byte took to send, and the chip never raises a t
 transmitter just became ready" never happens when it's never busy. Both are written down in the chip's doc comment as
 limitations, not left as surprises.
 
-There's a happy coincidence here. The WDC W65C51N, the part the Ben Eater kit uses, has a known erratum in its
+There's a happy little coincidence here. The WDC W65C51N, the part the Ben Eater kit uses, has a known erratum in its
 transmit status, so programs written for that kit usually wait a fixed delay after each byte instead of polling
-TDRE. Those programs run fine on chippy too. The delay just burns cycles.
+TDRE. Those programs run fine on chippy too. The delay just burns some cycles.
 
 # One interrupt line, many holders
 
@@ -154,8 +158,8 @@ The PR gave the reason as avoiding an import cycle, and so did my v1.13 post. Ch
 post, that isn't true: `cpu` doesn't import `peripheral`, so `peripheral` could import `cpu` today and still compile.
 The real benefit is a different one. `peripheral` has no imports from the rest of chippy at all. A UART doesn't need
 to know what a 6502 is, only that something will take an interrupt, so the chip can be tested with a four-line fake (the tests use exactly that)
-and could drive anything that has those two methods. The interface keeps it that way. The reason in the PR was
-wrong, but the decision was right.
+and could drive anything that has those two methods. The interface keeps it that way. So the reason in the PR was
+wrong; however, the decision itself was right, which I'll happily take.
 
 The catch with implicit interfaces is that nothing checks the fit until something tries to use it. If someone
 renamed `ClearIRQSource` in `cpu`, the ACIA would still compile, and only the wiring would break. So the one package
@@ -222,7 +226,8 @@ for steps := 0; steps < 100_000 && acia.RxPending() > 0; steps++ {
 }
 ```
 
-If the echo doesn't match, no binary gets written. A broken demo can't ship, because building it is the test.
+If the echo doesn't match, no binary gets written. I really like this pattern, since a broken demo can't ship when
+building it is the test.
 
 There's one gap in that. The generator hand-assembles the program as a byte slice, and the annotated
 `serial_echo.s` next to it is a second copy, written for people to read. The check runs the bytes, not the `.s`. If
@@ -231,17 +236,16 @@ file you're reading no longer matches the binary you're running. The other demos
 ca65, so this one is the odd one out. That's filed as
 [chippy#563](https://github.com/nkane/chippy/issues/563).
 
-# Takeaways
+# Fin
 
-- **Separate the program's reads from the observer's.** Any device with read side effects needs a debug read that
-  has none, and every display should use it.
-- **Simplify timing on purpose, and write down what it costs.** Instant transmit makes every polling loop work. It
-  also means no transmit interrupts and no timing by baud rate. Say so in the code.
-- **Model a shared interrupt line as a set, not a flag.** A wired-OR stays asserted until every holder lets go.
-- **Depend on the two methods you need, not the package that has them.** Then assert the fit with
-  `var _ Iface = (*T)(nil)` in the package that sees both, so a mismatch is a build error.
-- **Check the reason, not just the decision.** "Avoids an import cycle" was in the PR and in a post, and there was no
-  cycle. The interface was still right, for a reason nobody wrote down.
-- **Make output part of the snapshot.** If it rewinds with everything else, the debugger tells the truth.
-- **Let the build be the test.** A generator that runs its program before writing it can't ship a broken demo, as
-  long as it's checking the same thing people read.
+For a chip with four registers, the 6551 packed in a surprising number of decisions. Reads that change state needed a
+separate read for the debugger, instant transmit needed its costs written down, and a shared interrupt line needed to
+be a set instead of a flag. Writing this post also caught me repeating a reason for the interface that turned out
+to not be true, which was a good reminder to check the why and not just the what.
+
+If there is anything to take away from this, it's to separate the program's reads from the observer's, because any
+device with read side effects needs a debug read that has none. Simplify timing on purpose, and write down what it
+costs. Model a shared interrupt line as a set, since a wired-OR stays asserted until every holder lets go. Depend on
+the two methods you actually need instead of the whole package that has them, and assert the fit with
+`var _ Iface = (*T)(nil)` so a mismatch is a build error. Make output part of the snapshot so rewinding tells the
+truth. And if you can, let the build be the test, as long as it's checking the same thing people read.
