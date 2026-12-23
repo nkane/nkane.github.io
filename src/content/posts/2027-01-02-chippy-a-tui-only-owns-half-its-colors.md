@@ -131,6 +131,8 @@ stored by name." That's true for every name except the one most people had saved
 
 A related quiet spot: an unrecognized theme name falls back to the default without a message. `--theme mocah` gives
 you Mocha, which happens to be what you meant. `--theme noen` also gives you Mocha, which isn't.
+Both this and the saved-`default` question are filed as
+[chippy#564](https://github.com/nkane/chippy/issues/564).
 
 # What the tests can and can't see
 
