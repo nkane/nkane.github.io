@@ -8,13 +8,16 @@ tags: ["engineering", "go", "postgres", "shadowmap", "distributed-systems"]
 
 # Scans that quietly stopped
 
-ShadowMap runs its background work through a job queue that lives in Postgres: a harvester process pulls passive
-sources (DNS, certificate transparency, RDAP), a scanner process runs active scans, and both claim jobs from the same
-`jobs` table. No Redis, no broker. For a product this size that's the right call, and Postgres gives you most of
-what you need for free.
+If you've ever built a job queue on top of Postgres, it's easy to feel pretty good about it right up until the first
+time a worker dies while holding a job.
 
-The bug showed up on staging. After some deploys, an org's active scan would just never finish. No error, no
-dead-letter entry, no retry. The job row sat there with `status = 'running'` and a `locked_at` from hours ago. The
+ShadowMap runs all of its background work through a queue that lives in Postgres. A harvester process pulls passive
+sources (DNS, certificate transparency, RDAP), a scanner process runs active scans, and both of them claim jobs from
+the same `jobs` table. There's no Redis and no message broker. For a product this size I still think that's the right
+call, since Postgres gives you most of what you need for free.
+
+The bug showed up on staging. After some deploys, an org's active scan would just never finish. There was no error,
+no dead-letter entry, and no retry. The job row sat there with `status = 'running'` and a `locked_at` from hours ago. The
 worker that claimed it had been killed mid-scan by the deploy, and nothing was ever going to touch that row again.
 
 # How a job gets claimed
@@ -47,8 +50,8 @@ claiming transaction, which is milliseconds. After that, "this job is taken" is 
 column. If the worker dies between the claim and the final status write, the row says `running` forever, and
 `running` is a state nothing reads.
 
-That's the failure mode of every queue built this way. The claim is safe. The release depends on the claimer staying
-alive.
+This is the failure mode of pretty much every queue built this way. Claiming a job is safe; however, releasing it
+depends on the worker that claimed it staying alive long enough to do so.
 
 # A reaper with a lease
 
@@ -116,8 +119,8 @@ w.Release(relCtx)
 cancel()
 ```
 
-That's the small trap in graceful shutdown code. By the time you're cleaning up, the context you've been using all
-along is the one that was just cancelled. Pass it to the database and the release fails immediately with
+This is a sneaky little trap in graceful shutdown code, and it's a really easy one to fall into. By
+the time you're cleaning up, the context you've been passing around all along is the one that just got cancelled. Pass it to the database and the release fails immediately with
 `context canceled`, which is exactly the "best effort" that never does anything. The 5-second timeout keeps a slow
 database from holding up the exit.
 
@@ -211,15 +214,16 @@ The new database tests cover each piece: a heartbeat keeps a long job out of the
 touch a job another worker reclaimed, a lost lease cancels the handler, a released job gets its attempt back, a job
 interrupted by shutdown is left for the release, and a job that finishes during shutdown records success.
 
-# Takeaways
+# Fin
 
-- **A claim column is a promise to come back.** If the only record that a job is taken is a status value, something
-  has to handle the case where the claimer never returns.
-- **Do the reaping in one statement.** Atomic `UPDATE ... WHERE` with the condition re-checked is what makes it safe
-  on every node.
-- **Don't reset retry counts on recovery.** Otherwise a job that kills its worker is retried forever.
-- **Cleanup code needs its own context.** The one you have is the one that was just cancelled.
-- **A lease without a heartbeat measures age, not liveness.** And a lease without fencing on the write side only
-  stops new claims, not stale results. Fence every write a worker makes on the job: renewals, success and failure.
-- **Interruptions aren't failures.** Refund the attempt when you hand a job back on shutdown, or deploys slowly
-  dead-letter healthy work.
+This one was humbling in a good way. The first fix felt complete when it shipped, and it took writing this post for me
+to notice that a lease without a heartbeat only measures how old a claim is, not whether the worker holding it is
+still alive. It also took a while to see that fencing the claim side does nothing for a stale worker writing its
+result on the way out.
+
+If there is anything to take away from this, it's that the only record of a job being taken is a status value, so
+something has to deal with the case where the worker never comes back. Do the reaping in a single atomic statement so
+it's safe to run on every node, and don't reset retry counts when you recover a job, or a job that kills its worker
+will be retried forever. Give your cleanup code its own context, because the one you have is the one that was just
+cancelled. Fence every write a worker makes on a job, not just the claim. And when you hand work back during a
+deploy, refund the attempt, since a deploy isn't the job's fault and shouldn't slowly dead-letter healthy work.
