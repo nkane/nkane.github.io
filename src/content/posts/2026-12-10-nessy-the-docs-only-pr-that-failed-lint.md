@@ -7,17 +7,19 @@ tags: ["engineering", "nes", "emulator", "ci", "go", "tooling"]
 
 # A red X on a Markdown change
 
-After the v1.0 code tracks merged, nessy went quiet for a few months. The last CI run on `main` was in
-July. When I came back to it in December, the first thing I did was a small cleanup:
+There's something a little insulting about a red X on a PR that only touches Markdown. After the v1.0
+code tracks merged, nessy went quiet for a few months, and the last CI run on `main` was in July. When I
+came back to it in December, the first thing I did was a small, boring cleanup:
 [nessy#108][pr-108], which brought the repo's `CLAUDE.md` back in line with what had actually shipped.
 
 That file had drifted in exactly the ways project notes do after a release. One section still said the
 `dmc_dma_during_read4` fix was "staged behind a temporary `go.mod` replace," months after chippy v1.8.0
 shipped it and the `replace` was removed. Another said `go.mod` pins chippy `v1.5.0`, when it pins
-`v1.12.0`. The v1.0 epic table had no status column, so nothing said that only two gates were left. None
-of this was wrong when it was written. It went stale because nobody reads the notes while things work.
+`v1.12.0`. The v1.0 epic table had no status column, so nothing said that only two gates were left. To be
+clear, none of this was wrong when it was written; it went stale because nobody reads the notes while
+things work.
 
-The PR changed one Markdown file and no Go code. CI failed anyway, on `lint`:
+The PR changed one Markdown file and zero Go code. CI failed anyway, on `lint`:
 
 ```
 internal/nes/ines.go:8:2: could not import errors (...
@@ -27,11 +29,12 @@ internal/nes/ines.go:8:2: could not import errors (...
 ```
 
 Tests, the accuracy ROM suite, the perfgate and the Linux and Windows builds were green, and the macOS
-jobs were still queued. Only the linter complained, and it was complaining about `import "errors"`.
+jobs were still queued. Only the linter complained, and it was complaining about `import "errors"`. Yes, the standard library
+`errors` package.
 
 ## What actually broke
 
-Two lines in `ci.yml` disagreed about time.
+It turns out two lines in `ci.yml` disagreed about what year it was.
 
 ```yaml
 - uses: actions/setup-go@v6
@@ -44,7 +47,7 @@ Two lines in `ci.yml` disagreed about time.
 ```
 
 `go-version: 'stable'` means "the newest Go release," so it moves on its own. In July that was Go 1.26.
-By December it was **Go 1.27.5**. The linter, on the other hand, was pinned to golangci-lint v2.12.2.
+By December it was **Go 1.27.5**. The linter, on the other hand, was sitting pinned to golangci-lint v2.12.2.
 
 golangci-lint type-checks your code by loading compiled package data from the Go installation it runs
 against, including the standard library. The format of that data has a version number, and Go 1.27
@@ -52,14 +55,14 @@ writes **version 5**. golangci-lint v2.12.2 was built with an older Go whose rea
 So the linter couldn't load `internal/goarch`, which every standard library package depends on, and
 every import failed.
 
-Nothing in the repo changed between July and December. The floating version moved and the pinned one
+Nothing in the repo changed between July and December; the floating version moved and the pinned one
 didn't. Any PR, including one that only touched a comment, would have failed the same way. `main` itself
-was green only because no CI had run on it since July.
+was only green because no CI had run on it since July, which is a fun thing to realize.
 
 ## The fix
 
 [nessy#110][pr-110] bumps the pin from v2.12.2 to v2.16.0, a release that can read Go 1.27's export data. Before opening
-the PR I installed v2.16.0 locally against Go 1.27.5 and ran `golangci-lint run ./...`: `0 issues`. Then
+the PR, I installed v2.16.0 locally against Go 1.27.5 and ran `golangci-lint run ./...`: `0 issues`. Then
 #110 went green in CI, merged, and #108 was rebased onto it and went green too.
 
 It's a one-line diff:
@@ -71,11 +74,11 @@ It's a one-line diff:
 
 ## The real problem is still there
 
-The bump fixes today. It doesn't fix the cause. Whenever a future Go release changes the export data
+The bump fixes today; however, it doesn't fix the cause. Whenever a future Go release changes the export data
 format again, `'stable'` will move to it on its own, and the pinned linter will break again, on a PR that has
 nothing to do with it.
 
-The rule I take from this: **a pinned tool and a floating toolchain will drift apart, so choose to pin
+The rule I took from this is that **a pinned tool and a floating toolchain will drift apart, so choose to pin
 both or float both.**
 
 - **Pin both.** Point `setup-go` at `go.mod` (`go-version-file: go.mod`) and treat Go upgrades as
@@ -84,9 +87,9 @@ both or float both.**
 - **Float both.** Let the linter float with Go as well. That breaks less often, but when the linter
   adds new checks, PRs start failing on code that hasn't changed.
 
-For a project that goes quiet for months at a time, pinning both is the better option. Its failures
-happen when someone deliberately upgrades Go, which is when they're expected. Floating fails at random
-on a stranger's PR.
+For a project that goes quiet for months at a time, pinning both is the better option, because its
+failures happen when someone deliberately upgrades Go, which is exactly when you expect them. Floating
+fails at random on a stranger's PR.
 
 That's what [nessy#112][pr-112] does. `go.mod` gains a `toolchain go1.27.5` line, while the `go 1.26.2`
 language minimum stays the same. `setup-go` v6 prefers the `toolchain` directive when one is present, so every
@@ -94,16 +97,19 @@ CI job now installs exactly that Go. All eight `setup-go` steps in `ci.yml` swit
 `go-version-file: go.mod`, the same as the release workflow. The repo's `CLAUDE.md` now has a rule that the
 `toolchain` line and the golangci-lint version are bumped together, in one PR.
 
-## Two things a quiet repo teaches
+## Fin
 
-**Docs rot while you aren't looking.** The `CLAUDE.md` drift had nothing to do with the CI breakage.
-Both had the same cause: months without changes. Notes describe the repo at the moment they're written.
-Making a docs pass the first PR after any quiet stretch is cheap and catches it.
+What stuck with me is that the CI breakage and the `CLAUDE.md` drift had nothing to do with each other,
+yet both had the exact same cause: months without changes. Nothing was edited, and still two things
+quietly went wrong.
 
-**A green `main` only means nothing has run lately.** `main` showed green from July to December, but
-that was the result of the last run, not the state of the repo. When a repo has been idle, rerun CI on
-`main` before trusting that badge. A scheduled weekly run would have caught this months before a PR did, so #112 adds one: `ci.yml` now also
-runs every Monday on a `schedule` trigger.
+If there is anything to take away from this, it's that a quiet repo keeps changing even when you don't
+touch it. Docs rot while you aren't looking, because notes describe the repo at the moment they're
+written, so making a docs pass the first PR after any quiet stretch is cheap and catches it. A green
+`main` also only means nothing has run lately; `main` showed green from July to December, but that was
+the result of the last run, not the state of the repo. When a repo has been idle, rerun CI on `main`
+before trusting that badge. A scheduled weekly run would have caught this months before a PR did, so
+#112 adds one: `ci.yml` now also runs every Monday on a `schedule` trigger.
 
 [nessy-repo]: https://github.com/nkane/nessy
 [pr-108]: https://github.com/nkane/nessy/pull/108
