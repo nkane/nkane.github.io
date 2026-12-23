@@ -8,12 +8,16 @@ tags: ["engineering", "security", "go", "shadowmap", "attack-surface"]
 
 # The tool can hurt people
 
+Here's the uncomfortable thing about building a security scanner: the exact same tool that helps you find your own
+exposed stuff will happily find everyone else's too. Before I wrote much of anything else, I wanted to settle who
+ShadowMap is allowed to point itself at, because getting that wrong isn't a bug you patch later.
+
 ShadowMap is an external attack surface scanner I'm building on my own. You give it a domain; it finds the
 subdomains, the live web servers, the open ports, the dangling CNAMEs and the exposed files that anyone on the
 internet could find, and it tells you when any of that changes. The code isn't public, so this post quotes the parts
 that matter.
 
-There are two kinds of scanning in it, and they're different legally and ethically.
+There are two kinds of scanning in it, and they're pretty different, both legally and ethically.
 
 **Passive harvest** only reads public data: certificate transparency logs, public DNS, data other services have
 already published. Nothing touches the target's infrastructure. Anyone can do this for any domain, and the free scan
@@ -157,11 +161,15 @@ turns up, including a `shop.example.com` that's actually a CNAME to a third-part
 normal attack surface work; hammering the third party's infrastructure behind it isn't. Right now the only thing
 standing between those two is a conservative scan profile, and I'd like a rule there instead.
 
-# Takeaways
+# Fin
 
-- **Put authorization where every path has to go through it.** A column checked by the component that does the
-  dangerous thing beats a convention every caller has to remember.
-- **Check at the boundary that acts.** The enqueue check keeps work out of the queue; the scanner's check is the one
-  that actually prevents the scan.
-- **Fail closed and say so.** Lookup errors mean "not verified." A mis-enqueued active scan is a logged error, not a
-  quiet no-op.
+None of the code in this post is very big: a TXT lookup, a nullable timestamp, and two `if` statements. What I was
+happiest with is where those pieces ended up, because that placement is what keeps the rule true when I'm tired and
+adding the next feature. The two gaps above are real, though, and I'd rather write them down here than pretend the
+gate is finished.
+
+If there is anything to take away from this, it's to put authorization somewhere every path has to go through it. A
+column checked by the component that actually does the dangerous thing beats a convention every caller has to
+remember. Check at the boundary that acts, too; the enqueue check keeps work out of the queue, but the scanner's own
+check is the one that really prevents the scan. And fail closed, then say so: a lookup error means "not verified,"
+and a mis-enqueued active scan should be a logged error, not a quiet no-op.
