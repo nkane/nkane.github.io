@@ -10,12 +10,12 @@ tags: ["engineering", "security", "go", "shadowmap", "machine-learning"]
 ShadowMap's active scan finds open ports and then asks [fingerprintx](https://github.com/praetorian-inc/fingerprintx)
 what's listening. When the answer is on a short list, it's a finding: Redis, Memcached, MongoDB or Elasticsearch
 reachable from the internet is critical, Postgres or MySQL or RDP is high, FTP and Telnet are medium. That table is
-specific and reliable, which is the point. Findings in ShadowMap lean hard toward precision over coverage.
+specific and reliable, which is kind of the whole point. Findings in ShadowMap lean hard toward precision over coverage.
 
 The gap is everything fingerprintx can't name. A service on a non-standard port, a banner it doesn't have a plugin
 for, a protocol it only half-recognizes. The old code did the conservative thing: no confident protocol, no finding.
 
-That's safe, but it misses things. A Redis on an odd port that answers with `-NOAUTH Authentication required` is
+That's safe; however, it misses things. A Redis on an odd port that answers with `-NOAUTH Authentication required` is
 still a Redis on the internet, whether or not a rule matched it.
 
 # Rules first, model only in the gap
@@ -160,15 +160,16 @@ Three tests pin it down: a confident `dns`/`ntp`/`imap` observation never reache
 become `elasticsearch`, and `https` relabeled to `redis`, `mysql` or `rdp` is rejected. The first and last fail on the
 old code. The middle one passes on both, on purpose: it's the behavior I wanted to keep.
 
-# Takeaways
+# Fin
 
-- **Let a model fill gaps, not replace rules.** Rules where they're confident, the model only where they're silent,
-  and only above a gate.
-- **Mark inferred results as inferred.** An analyst should always know whether a finding came from a handshake or a
-  guess.
-- **Make the model beat a dumb baseline before serving it.** And be honest when you don't have the data to show that
-  yet.
-- **Write the exceptions down as data.** "Anything not in table A" is an allowlist nobody reviewed. A second table
-  that names the exceptions turns an accident into a decision.
-- **Validate everything at load time.** A loader that checks two of three dimensions turns a deploy-time error into a
-  crash that happens much later, wherever the bad input happens to show up.
+The classifier itself was the least interesting part of this to me. What I care about more is the shape around it:
+rules first, the model only where the rules are silent, a confidence gate, and a finding that says out loud when it
+was inferred instead of observed. That, and finding out that a loader that only checks some of its dimensions just
+moves the crash somewhere harder to debug.
+
+If there is anything to take away from this, it's to let a model fill gaps instead of replacing rules, and only above
+a gate. Mark inferred results as inferred, so an analyst always knows whether a finding came from a handshake or a
+guess. Make the model beat a dumb baseline before you serve it, and be honest when you don't have the data to show
+that yet. Write your exceptions down as data, because "anything not in table A" is really an allowlist nobody
+reviewed. And validate everything at load time, so a bad artifact fails at deploy instead of whenever the wrong
+input happens to show up.
