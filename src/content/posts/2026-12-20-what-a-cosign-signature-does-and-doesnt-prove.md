@@ -8,7 +8,8 @@ tags: ["engineering", "security", "supply-chain", "sigstore", "nessy"]
 
 # A `.cosign.bundle` next to every download
 
-Every [nessy](https://github.com/nkane/nessy) release ships each archive, each `.deb` / `.rpm` / `.apk`, and
+It's really easy to see a green "Verified OK" and stop thinking, so I wanted to dig into what that line actually buys
+you. Every [nessy](https://github.com/nkane/nessy) release ships each archive, each `.deb` / `.rpm` / `.apk`, and
 `checksums.txt` with a matching `.cosign.bundle`, plus an SPDX SBOM per archive. The README has a one-command recipe
 for checking a download:
 
@@ -33,7 +34,7 @@ Actions for an OIDC token (that's the `id-token: write` permission), and for eac
 cosign sign-blob --yes --bundle "${f}.cosign.bundle" "${f}"
 ```
 
-Under the hood, cosign:
+So what does that actually do? Under the hood, cosign:
 
 1. Generates a throwaway key pair in memory.
 2. Sends the public key and the OIDC token to **Fulcio**, Sigstore's certificate authority. Fulcio checks the token
@@ -49,7 +50,7 @@ Verification reverses it: check the certificate chains to Fulcio's root, check t
 check the Rekor proof shows the signature was logged while the ten-minute certificate was still valid, and check the
 identity in the certificate matches the `--certificate-identity` and `--certificate-oidc-issuer` you passed.
 
-The last check is the one people skip. Without those two flags you've only proven that *someone* with *some* identity
+That last check is the one that's easy to skip, and it matters the most. Without those two flags you've only proven that *someone* with *some* identity
 signed the file. Anyone can get a Fulcio certificate for their own GitHub workflow.
 
 # What `Verified OK` proves
@@ -63,7 +64,7 @@ With the identity flags set, a successful verify tells you three things:
 - **When.** Rekor's timestamp puts the signing inside the certificate's validity window, and the log entry is
   public, so a signature made with a stolen token would be visible to anyone watching the log.
 
-That's a meaningful amount. It rules out a swapped file on the releases page, a tampered mirror, and a release
+That's a meaningful amount, to be clear. It rules out a swapped file on the releases page, a tampered mirror, and a release
 signed by anything other than the release workflow.
 
 # What it doesn't prove
@@ -81,7 +82,7 @@ dev libraries from apt, and nfpm, which comes from a goreleaser apt repo added w
 were compromised, the output would be malicious and **correctly signed**. A signature records who signed, not what
 went into the build.
 
-**It doesn't prove the code is any good.** Bugs get signed just as reliably as fixes.
+**It doesn't prove the code is any good.** Bugs get signed just as reliably as fixes, sadly.
 
 **It isn't Apple code signing.** On macOS, Gatekeeper knows nothing about Sigstore. The binary is cosign-signed but
 not notarized, so the Homebrew cask clears the quarantine attribute after install. That's a convenience, and it
@@ -89,7 +90,7 @@ means Gatekeeper has no say at all. The cosign bundle is the only check there is
 
 # Two gaps I found writing this
 
-Going through the workflow line by line for this post turned up two things the README's "every artifact is signed"
+It took going through the workflow line by line for this post for me to notice two things the README's "every artifact is signed"
 glosses over.
 
 **The SBOMs aren't signed.** The signing step loops over `nessy_*` and `checksums.txt`, and it runs *before* the step
@@ -119,11 +120,11 @@ That closes the "which commit" gap without anyone having to remember the extra c
 from "a release workflow signed this" into "this commit, built by this workflow, on a GitHub-hosted runner, produced
 these exact bytes."
 
-It still doesn't make the build trustworthy. A compromised action in the build job would end up in an accurately
+It still doesn't make the build trustworthy, though. A compromised action in the build job would end up in an accurately
 described build. What provenance gives you is an **auditable** build: when something goes wrong, you can trace an
 artifact back to a commit and a run, and you can write policy against it, like "only accept artifacts built from
 `main` by `release.yml`." Getting further, to a build that's isolated from the workflow that triggers it, means
-moving to a reusable builder workflow, and nessy isn't there.
+moving to a reusable builder workflow, and nessy isn't there yet.
 
 # What I'm changing
 
@@ -133,5 +134,16 @@ moving to a reusable builder workflow, and nessy isn't there.
 - Add `actions/attest-build-provenance` to the finalize job for every artifact.
 - Stop the AUR package from skipping its checksum.
 
-None of these is a big change. The broader point is to know exactly what `Verified OK` covers. It's a strong claim
-about who produced the bytes, and it says nothing about whether the build that produced them can be trusted.
+None of these is a big change.
+
+# Fin
+
+Walking the release workflow for this post showed me how much of the trust story sits outside that one
+`Verified OK` line.
+
+If there is anything to take away from this, it's to know exactly what `Verified OK` covers. It's a strong claim about
+who produced the bytes, and it says nothing about whether the build that produced them can be trusted. Always pass the
+identity flags, since without them you've only proven that someone signed the file. Make sure everything you ship is
+actually inside the signing step, SBOMs included, and remember that most people install through a package manager, so
+that's where the checks have to hold. Provenance gets you from "who signed it" to "what was built, from what," which
+makes the build auditable, even if it doesn't make it trustworthy.
