@@ -7,7 +7,7 @@ tags: ["engineering", "6502", "65816", "emulator", "peripherals", "interrupts", 
 
 # One instruction, two meanings
 
-On a 6502, `jmp *` (an absolute jump to its own address, `4C lo hi`) does nothing forever. Programs write it for two different reasons.
+This one started as a workaround in a demo that I didn't like looking at, and it turned into a question about who actually gets to decide what an instruction means. On a 6502, `jmp *` (an absolute jump to its own address, `4C lo hi`) does nothing forever. Programs write it for two very different reasons.
 
 **"I'm done."** Test ROMs end this way. Klaus Dormann's functional test finishes on a `jmp *` at a known success address, and every failing subtest traps on its own `jmp *` somewhere else. A harness watches for PC not moving and reads the address to tell pass from fail.
 
@@ -18,17 +18,17 @@ On a 6502, `jmp *` (an absolute jump to its own address, `4C lo hi`) does nothin
 idle:   jmp idle        ; the IRQ handler does all the work
 ```
 
-The CPU really executes that `jmp` over and over, 3 cycles each time, and an interrupt arrives between two of them.
+The CPU really does execute that `jmp` over and over, 3 cycles each time, and an interrupt arrives between two of them.
 
-Chippy has always picked the first meaning. Since the earliest versions, `Step` marks the CPU `Halted` when an instruction leaves PC on its own opcode. The TUI shows "halted (press R to reset)", the run loops stop, and test harnesses get a clean end signal. (The NES core is exempt; NES games idle in `jmp *` waiting for the vblank NMI, and halting them froze the PPU, which got fixed long ago.)
+Chippy has always picked the first meaning, and for a long time that was fine. Since the earliest versions, `Step` marks the CPU `Halted` when an instruction leaves PC on its own opcode. The TUI shows "halted (press R to reset)", the run loops stop, and test harnesses get a clean end signal. (The NES core is exempt; NES games idle in `jmp *` waiting for the vblank NMI, and halting them froze the PPU, which got fixed long ago.)
 
 # Why it started to matter
 
 Until v1.13, chippy had no peripheral that could interrupt on its own, so "waiting" and "done" looked the same in practice. Then v1.13 added the 6522 VIA, whose Timer 1 raises an IRQ every N cycles, and [fixed the clock](/posts/2026-12-11-chippy-wai-should-wait-not-halt/) so every elapsed cycle reaches the peripherals. That fix also made a halted `Step` elapse *zero* cycles, which is correct: a halted CPU isn't running.
 
-Put those together with a Ben Eater style program and nothing happens. The `jmp *` halts the CPU, the halted CPU ticks nothing, the VIA timer never counts down, the IRQ never fires, and the debugger reports a halt on a program that's doing exactly what it was written to do.
+Put those together with a Ben Eater style program and, well, nothing happens. The `jmp *` halts the CPU, the halted CPU ticks nothing, the VIA timer never counts down, the IRQ never fires, and the debugger reports a halt on a program that's doing exactly what it was written to do.
 
-The v1.13 VIA demo dodged it with `nop / jmp idle`, a two-instruction loop the heuristic doesn't recognize. That's a workaround in a demo whose whole point is to show the canonical pattern. Issue #551 was about removing it.
+The v1.13 VIA demo dodged it with `nop / jmp idle`, a two-instruction loop the heuristic doesn't recognize. That's a workaround in a demo whose whole point is to show the canonical pattern, which is a bit like a cooking show that quietly orders takeout. Issue #551 was about removing it.
 
 # Who decides?
 
@@ -38,11 +38,11 @@ The real question is: how does the emulator know which meaning a given `jmp *` h
 
 **A user switch.** Something like `:halt-on-selfjump off`. Correct, but you'd only find it after you'd already hit the bug and wondered why your timer program "halted."
 
-**Infer it from the bus.** The CPU knows whether its bus is a `Ticker` (something that wants cycle counts). If it is, a peripheral might interrupt, so don't halt. This one looks clever and is wrong. In the TUI the bus chain is CPU → `WBus` (watchpoints) → `MMIO` → RAM, and both `WBus` and `MMIO` implement `Ticker` whether or not any peripheral is attached. So *every* program in the TUI would skip the halt, and every finished test ROM would spin forever at 100% CPU with a running status. It also gets the ACIA wrong: the 6551's receive interrupt is driven by the user typing, not by time, so it never needs ticks to interrupt but still makes `jmp *` an idle loop.
+**Infer it from the bus.** The CPU knows whether its bus is a `Ticker` (something that wants cycle counts). If it is, a peripheral might interrupt, so don't halt. This one looks clever; however, it's wrong. In the TUI the bus chain is CPU → `WBus` (watchpoints) → `MMIO` → RAM, and both `WBus` and `MMIO` implement `Ticker` whether or not any peripheral is attached. So *every* program in the TUI would skip the halt, and every finished test ROM would spin forever at 100% CPU with a running status. It also gets the ACIA wrong: the 6551's receive interrupt is driven by the user typing, not by time, so it never needs ticks to interrupt but still makes `jmp *` an idle loop.
 
 **Let the host say so.** Whoever builds the machine knows whether something that can raise an IRQ is wired in. In chippy that's `cmd/chippy/main.go`, and it knows exactly: `-via` or `-acia` was passed, or it wasn't.
 
-I went with the last one.
+I went with the last one, since the host is the only piece that actually knows.
 
 # The change
 
@@ -82,7 +82,7 @@ The check only runs when PC didn't move, so the hot path doesn't change and the 
 
 **Interrupts disabled.** `sei` followed by `jmp *` can't be woken by an IRQ. Only NMI could leave it, and no chippy host wires an NMI source. So with FlagI set it still halts, peripherals or not. That also keeps "the program crashed into a `jmp *` with interrupts off" visible as a halt.
 
-**A test ROM run with a peripheral attached.** If you load a ROM that ends on `jmp *` with interrupts enabled *and* pass `-via`, it will now free-run on its final `jmp` instead of stopping. That's the price of this design, and I think it's the right way round: if you wired a VIA, you're telling chippy interrupts can arrive. To make it visible, the status line after a step now says:
+**A test ROM run with a peripheral attached.** If you load a ROM that ends on `jmp *` with interrupts enabled *and* pass `-via`, it will now free-run on its final `jmp` instead of stopping. That's the price of this design, and I think it's the right way round: if you wired a VIA, you're telling chippy that interrupts can arrive. To make it visible, the status line after a step now says:
 
 ```
 idle loop at $801F: waiting for interrupt (clock running)
@@ -94,7 +94,7 @@ Everything that relies on the old behavior leaves the flag off: the Klaus, AllSu
 
 # Tests and the demo
 
-The new tests pin each case:
+I wanted a test pinning each case:
 
 - default: a self-jump halts;
 - `SelfJumpIdles` with FlagI clear: ten Steps, each returning 3 cycles, PC unchanged, never halted, 30 cycles at the ticker;
@@ -109,3 +109,9 @@ The `via_timer` demo drops its `nop`. Its source comment used to explain the wor
 The decision went into a new ADR, 0017, the first entry for v1.14.0, with the rejected options written down. The bus-inference idea is the one I'd most likely reach for again in six months, so it's worth recording why it doesn't work.
 
 The PR is [chippy#562](https://github.com/nkane/chippy/pull/562), closing #551.
+
+# Fin
+
+I was pretty happy with how small this ended up being. The fix is one field, one condition and one line in the host, and when the halt is skipped there's nothing new to model, because the CPU is just doing what the hardware does.
+
+If there is anything to take away from this, it's that when one instruction can mean two things, the decision belongs to whoever actually knows the answer, which here is the code that builds the machine and knows whether anything can raise an IRQ. The clever automatic signal from the bus would have made every finished test ROM spin forever, so it's worth writing down why a tempting option fails, not just which one won. Keep the safe edges, and make the new behavior visible so nobody has to guess why the clock is still running.
