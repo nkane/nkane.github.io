@@ -228,7 +228,8 @@ There's one gap in that. The generator hand-assembles the program as a byte slic
 `serial_echo.s` next to it is a second copy, written for people to read. The check runs the bytes, not the `.s`. If
 someone edits the assembly and forgets the bytes, or the other way round, the demo still verifies, and the source
 file you're reading no longer matches the binary you're running. The other demos are built from their `.s` files by
-ca65, so this one is the odd one out.
+ca65, so this one is the odd one out. That's filed as
+[chippy#563](https://github.com/nkane/chippy/issues/563).
 
 # Takeaways
 
