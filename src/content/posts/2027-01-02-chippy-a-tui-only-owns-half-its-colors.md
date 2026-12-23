@@ -7,12 +7,15 @@ tags: ["engineering", "6502", "emulator", "go", "tui", "design"]
 
 # The GIFs didn't look like the app
 
+It's a small thing, but it bugged me way more than it probably should have that chippy's own demo GIFs looked
+nothing like chippy.
+
 The [v1.13 post](/posts/2026-12-11-chippy-v1.13-abort-acia-via-and-a-clock-that-reaches-them/) covered the Catppuccin
 change in two paragraphs. It started with a complaint that I'd heard more than once: the demo GIFs in the README
 didn't look like chippy did when you ran it. Same layout, same text, wrong colors.
 
 The GIFs are rendered in CI by [VHS](https://github.com/charmbracelet/vhs) from tape files, little scripts that type
-commands into a recorded terminal. Nothing about chippy was different under VHS. The terminal was. Working out why
+commands into a recorded terminal. Nothing about chippy was different under VHS. The terminal was the thing that changed. Working out why
 took me through how terminal colors actually work, and the fix
 ([chippy#538](https://github.com/nkane/chippy/pull/538)) was two lines per tape plus a palette rewrite.
 
@@ -61,7 +64,7 @@ Type "export COLORTERM=truecolor && ./chippy -rom example/count_to_ten.bin"
 ```
 
 Without it, a theme defined in exact hex would have been recorded as its nearest 256-color neighbors. That's close,
-and it's not the same, and "close but not the same" was the original complaint.
+but it's not the same, and "close but not the same" was the whole original complaint.
 
 Both lines are needed. The theme fixes the colors chippy doesn't set. The environment variable fixes the colors it
 does.
@@ -118,7 +121,7 @@ chippy only brings half the colors.
 Mocha became the new default. The old palette, high-saturation 256-color, survives as a theme called `neon`, and
 `--theme neon` brings it back.
 
-Here's the part I didn't think about until writing this post. Chippy saves your theme choice by name in its state
+Here's the part I didn't think about at all until I sat down to write this post. Chippy saves your theme choice by name in its state
 file. Before this change, the old palette's only name was `default`. So anyone who'd never picked a theme had
 `default` saved, and anyone who'd picked the old look on purpose had `default` saved too, because there was nothing
 else to pick. After the change, `default` means Mocha, and both groups got Mocha on their next launch.
@@ -142,16 +145,17 @@ file.
 
 None of that checks the GIFs. In CI, the VHS step only checks that the tapes rendered without crashing. Whether the
 colors in the recording are right was checked the way it always had been, by a person opening the GIF artifact and
-looking at it. That's how this bug lived long enough to become a complaint: every GIF rendered successfully, and every
-one was the wrong color.
+looking at it. That's how this bug lived long enough to become a complaint in the first place: every GIF rendered successfully, and
+every single one was the wrong color.
 
-# Takeaways
+# Fin
 
-- **Know which colors are yours.** A TUI sets the colors it names. The terminal owns the background, the default
-  text color and the 16 ANSI colors. Design for that, and record demos in the terminal you designed for.
-- **Say what the terminal can do.** A color library that can't detect true color will quietly downsample. In
-  recordings and CI, set `COLORTERM` yourself.
-- **Style by role, not by color.** Map semantic slots to a palette once, and themes become data.
-- **"default" is a pointer.** Storing the name of a specific theme is stable. Storing "default" follows every change
-  to what default means. Give the old default a real name before you change it, and know who has the pointer saved.
-- **A render that didn't crash isn't a render that's right.** If what matters is how it looks, something has to look.
+What started as "the GIFs look wrong" ended up being a crash course in who actually owns which colors in a terminal.
+The fix was two lines per tape and a palette rewrite, but the thing I'll remember is that a theme called `default`
+is really a pointer, and changing where it points moves everyone holding it.
+
+If there is anything to take away from this, it's to know which colors are yours; a TUI sets the colors it names,
+and the terminal owns the background, the default text color and the 16 ANSI colors. Tell your color library what the
+terminal can do, especially in recordings and CI, by setting `COLORTERM` yourself. Style by role instead of by
+color, so themes become data. Give an old default a real name before you change it. And remember that a render that
+didn't crash isn't the same as a render that's right; if what matters is how something looks, someone has to look.
