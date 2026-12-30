@@ -27,8 +27,12 @@ section before writing. The voice is:
 - **Write in sentences that flow.** He links clauses with "; however," and "so". Avoid the terse, aphoristic
   one-liners that sound like a slide deck, like "The claim is safe. The release isn't." Write it as a sentence a
   person would say instead.
-- **Be honest about struggle and surprise.** Phrases like "it took writing this post for me to notice", "that stung
-  a little" and "an oh no moment" fit, but only when they describe something that really happened in the work.
+- **Be honest about struggle and surprise,** but only when it describes something that really happened in the work
+  (a bug found while writing, a release that went sideways).
+- **Vary your reactions; don't repeat stock phrases.** Readers notice when every post "bugged me", was "pretty
+  happy", "stung a little" or had "an oh no moment". Write the reaction that fits this moment in this post. Use a
+  reaction phrase at most once per post, and before merging grep the other posts for it
+  (`grep -il "PHRASE" src/content/posts/*.md | wc -l`); if more than two other posts already use it, rephrase.
 - **End with `# Fin`.** The closing is a prose section, never a bold-bullet "Takeaways" list. Write one paragraph of
   reflection on what stuck, then one that starts "If there is anything to take away from this, it's ..." and walks
   through the lessons in sentences.
@@ -136,6 +140,7 @@ If an opening needs a personal hook you can't back up, ask him or use neutral fr
 
 - [ ] Opens with a personal "why", ends with a prose `# Fin` section.
 - [ ] No invented history. Every personal detail is from his posts or from the work.
+- [ ] No stock reaction phrase reused from other posts ("bugged me", "pretty happy", "stung a little", ...).
 - [ ] Every code block, number and reason was checked against the source.
 - [ ] Gaps are stated, with issue numbers.
 - [ ] No em dashes in prose, no links from live posts to future posts, no ShadowMap links.
