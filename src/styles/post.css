@@ -156,6 +156,21 @@ article time {
   border: none;
 }
 
+/* Centered YouTube embeds, framed like .center-small-img */
+.video-container {
+  max-width: 560px;
+  margin: 24px auto;
+  border: 2px solid var(--accent);
+}
+
+.video-container iframe {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border: none;
+}
+
 /* Twitter embeds */
 .twitter-tweet {
   margin: 25px auto !important;
