@@ -32,3 +32,6 @@ Gemfile.lock
 
 # Docker compose override
 docker-compose.override.yml
+
+# Claude Code local config and skills (kept out of this public repo)
+.claude/
